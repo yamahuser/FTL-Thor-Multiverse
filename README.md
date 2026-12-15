@@ -20,7 +20,7 @@ with the Thor's controller, touch, or both.
 
 ## Install
 
-1. **Get the app:** download the APK from [Releases](../../releases) and install it on the device (allow installing
+1. **Get the app:** download the APK from [Releases](https://github.com/yamahuser/FTL-Thor-Multiverse/releases) and install it on the device (allow installing
    from unknown sources when Android asks).
 2. **Copy `ftl.dat`** from your PC's FTL folder (about 280 MB; in Steam: right-click FTL > Manage > Browse local
    files) to the device, anywhere you like.
