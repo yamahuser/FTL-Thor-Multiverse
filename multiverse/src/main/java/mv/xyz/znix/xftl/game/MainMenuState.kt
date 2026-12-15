@@ -1,0 +1,343 @@
+package mv.xyz.znix.xftl.game
+
+import ftl.android.app.game.PadBox
+import ftl.android.app.game.PadFrame
+import ftl.android.app.game.PadTargets
+import mv.xyz.znix.xftl.Datafile
+import mv.xyz.znix.xftl.f
+import mv.xyz.znix.xftl.rendering.Graphics
+import mv.xyz.znix.xftl.rendering.Image
+import mv.xyz.znix.xftl.sys.GameContainer
+import mv.xyz.znix.xftl.sys.Input
+import mv.xyz.znix.xftl.sys.ResourceContext
+
+/**
+ * The game's title screen, shown when the game opens (issue #2).
+ *
+ * Vanilla-look layout: the logo in the top-right and a column of menu
+ * buttons under it, right-aligned. Continue remains visible when disabled.
+ * Tutorial uses an independent game session.
+ */
+class MainMenuState(private val main: MainGame, private val datafile: Datafile) : MainGame.GameState(), TouchRouter.LiftTargets {
+    private val resourceContext = ResourceContext()
+    private val images = HashMap<String, Image>()
+
+    private val touch = TouchMode.enabled
+
+    // The iPad title art; a Hyperspace title screen and data without the art keep the desktop's.
+    private val touchArt = touch && !mv.xyz.znix.xftl.hs.HS.active &&
+        datafile.getOrNull(mv.xyz.znix.xftl.Languages.localImage(datafile, TOUCH_BACKGROUND)) != null
+    private val background = getImg(if (touchArt) TOUCH_BACKGROUND else menuImage("img/main_menus/main_base2.png"))
+    private val logo = getImg(menuImage("img/main_menus/main_FTL2.png"))
+    // A phone is wider than the iPad art: the desktop's picture fits it, with the column under the logo at the right.
+    private val desktopBackground by lazy { getImg(menuImage("img/main_menus/main_base2.png")) }
+    private val shownBackground get() = if (wideMenu) desktopBackground else background
+    // Hyperspace <titleScreen>: MainMenu::Open picks the splash, drawn with the logo at its configured position.
+    private val hsTitle = if (mv.xyz.znix.xftl.hs.HS.active) mv.xyz.znix.xftl.hs.render.HsTitleScreen.config().also { mv.xyz.znix.xftl.hs.render.HsTitleScreen.open() } else null
+    private val hsSplash get() = mv.xyz.znix.xftl.hs.render.HsTitleScreen.current?.let { s -> datafile.getOrNull(mv.xyz.znix.xftl.hs.render.HsTitleScreen.splashPath(s))?.let { getImg(it.name) } }
+    private val promotion = if (touch) null else getImg("img/itb_mech_punch_a.png")
+
+    private val buttons = ArrayList<MenuButton>()
+
+    // All the buttons share a right edge (under the logo), and are stacked
+    // one image-height apart - the images include their own visual padding.
+    private val buttonsRightX = 1200
+    private val firstButtonY = 275
+    private val buttonSpacing = 58
+    private var hoveredButton: MenuButton? = null
+
+    private var controllerIndex = -1
+    fun controllerMenu(action: ftl.android.app.game.ThorPad.Action): Boolean {
+        if (confirmation != null || welcome != null) return false
+        val choices = buttons.filter { it.action != null }
+        if (choices.isEmpty()) return false
+        when (action) {
+            ftl.android.app.game.ThorPad.Action.UP -> controllerIndex = (controllerIndex-1).coerceIn(0,choices.lastIndex)
+            ftl.android.app.game.ThorPad.Action.DOWN -> controllerIndex = (controllerIndex+1).coerceIn(0,choices.lastIndex)
+            ftl.android.app.game.ThorPad.Action.ACCEPT -> choices[controllerIndex.coerceIn(0,choices.lastIndex)].action?.invoke()
+            else -> return false
+        }
+        return true
+    }
+    private val controllerButton get() = buttons.filter { it.action != null }.getOrNull(controllerIndex)
+
+    private var mouseX = 0
+    private var mouseY = 0
+
+    private var musicStarted = false
+    private var logoTime = 0f
+    private var promotionTime = 0f
+    private var confirmation: ConfirmationWindow? = null
+    private var confirmedButton: MenuButton? = null
+    // MainMenu::changelog: the native welcome ChoiceBox for a newly created profile.
+    private var welcome: NativeChoiceBox? = if (main.consumeNewProfileWelcome()) SettingsContext(main, main.gameContainer.input).let { ctx ->
+        NativeChoiceBox(ctx::getFont, ctx.getWindowRenderer(), ctx.translator["welcome"], listOf(NativeChoiceBox.Choice(ctx.translator["continue"])))
+    } else null
+    val diagnosticWindow get() = if (welcome != null) "WelcomeChoiceBox" else confirmation?.javaClass?.simpleName ?: "main"
+    val diagnosticWindowRect get() = confirmation?.let {
+        "{\"x\":${it.position.x},\"y\":${it.position.y},\"width\":${it.size.x},\"height\":${it.size.y}}"
+    } ?: "null"
+    val diagnosticConfirmation get() = confirmation?.diagnosticState ?: "null"
+    /** The menu's buttons where they take a click, by name (tests/click-through.mjs). */
+    val diagnosticButtons get() = buttons.filter { it.name.isNotEmpty() }.joinToString(",", "{", "}") {
+        "\"${it.name}\":{\"x\":${it.hitLeft},\"y\":${it.hitTop},\"width\":${it.image.width},\"height\":${it.hitHeight},\"active\":${it.action != null}}"
+    }
+    val confirmationWindow get() = confirmation
+
+    init {
+        buildButtons()
+        // Hyperspace MAIN_MENU: MainMenu::Open hook, after the original
+        if (mv.xyz.znix.xftl.hs.HS.luaActive) mv.xyz.znix.xftl.hs.lua.LuaEvents.mainMenu()
+    }
+
+    /** The language the buttons were made for: CApp::OnLoop calls OnLanguageChange once it changes. */
+    private var buttonsLanguage = mv.xyz.znix.xftl.Languages.current
+
+    private fun buildButtons() {
+        buttons.clear()
+        var y = firstButtonY
+
+        // The desktop keeps this slot even without a saved run.
+        buttons.add(makeButton("continue", y, if (main.hasRunSave()) ({ main.continueSavedRun() }) else null))
+        y += buttonSpacing
+
+        buttons.add(makeButton("start", y, this::newGameClicked))
+        y += buttonSpacing
+
+        for (name in listOf("tutorial", "stats", "options", "credits")) {
+            val action: (() -> Unit)? = when (name) {
+                "tutorial" -> { { main.startTutorialSession(); Unit } }
+                "stats" -> { { main.setCurrentState(ftl.browser.BrowserStatisticsState(main, null)) } }
+                "options" -> { { keepForOverlay = true; main.setCurrentState(SettingsMenuState(main, main::switchToMainMenu, this)) } }
+                "credits" -> { { main.setCurrentState(CreditsState(main, main::switchToMainMenu)) } }
+                else -> null
+            }
+            buttons.add(makeButton(name, y, action))
+            y += buttonSpacing
+        }
+
+        buttons.add(makeButton("quit", y) { main.exitGame() })
+        // MainMenu::itbButton: image and hit box at (0,595), 414x109 (live native object).
+        // Hyperspace (Windows build) removes it from the menu in MainMenu::Open. The touch layout has no banner.
+        if (hsTitle == null && !touch) buttons.add(MenuButton(getImg("img/itb_banner_ftl_on.png"),getImg("img/itb_banner_ftl_select2.png"),
+            0,595,ftl.browser.BrowserEngine::openOriginalGamePromotion,0))
+    }
+
+    /**
+     * MainMenu::OnLanguageChange: UpdateButtonLanguage gives every button its image in the new
+     * language (img/loc-<language>/main_menus/...), right-aligned again; it runs on the first frame after a switch.
+     */
+    private fun checkLanguage() {
+        if (buttonsLanguage == mv.xyz.znix.xftl.Languages.current) return
+        buttonsLanguage = mv.xyz.znix.xftl.Languages.current
+        val hovered = buttons.indexOf(hoveredButton)
+        buildButtons()
+        hoveredButton = buttons.getOrNull(hovered)
+    }
+
+    // The options screen keeps drawing this menu behind it, and frees it when it closes.
+    private var keepForOverlay = false
+
+    override fun shutdown() {
+        if (keepForOverlay) {
+            keepForOverlay = false
+            return
+        }
+        resourceContext.freeAll()
+    }
+
+    override fun update(container: GameContainer, delta: Float) {
+        PadTargets.frame=PadFrame(this,if (confirmation!=null || welcome!=null) emptyList() else buttons.filter { it.action!=null }.mapIndexed { i,b ->
+            PadBox("menu-$i",b.hitLeft.toFloat(),b.hitTop.toFloat(),b.image.width.toFloat(),b.image.height.toFloat())
+        })
+        logoTime = (logoTime + delta) % 3f
+        promotionTime = (promotionTime + delta) % 1.2f
+        // A finger only hovers while it is down.
+        val lifted = touch && !TouchRouter.fingerDown && !container.input.isMouseButtonDown(Input.MOUSE_LEFT_BUTTON)
+        mouseX = if (lifted) -1 else container.input.mouseX
+        mouseY = if (lifted) -1 else container.input.mouseY
+        welcome?.mouseMove(mouseX - welcomeDx, mouseY - welcomeDy)
+        val hovered = if (confirmation == null && welcome == null) buttons.firstOrNull { it.action != null && it.contains(mouseX, mouseY) } else null
+        if (hovered != null && hovered !== hoveredButton) main.gameContent.sounds.getSample("hoverBeep").play()
+        hoveredButton = hovered
+        confirmation?.let {
+            it.centre(container.width, container.height)
+            it.updateUI(mouseX, mouseY)
+        }
+
+        // Play the title music. Switching is a one-off, but the streaming
+        // refills need pumping every frame like InGameState does.
+        val sounds = main.gameContent.sounds
+        if (!musicStarted) {
+            musicStarted = true
+            val title=sounds.getTrack("title")
+            if((sounds as? RealSoundManager)?.currentMusic !== title) sounds.switchMusicList(listOf(title))
+        }
+        (sounds as? RealSoundManager)?.let {
+            it.updateLoopedSounds(false)
+            it.updateMusic(delta)
+        }
+    }
+
+    override fun render(container: GameContainer, g: Graphics) {
+        // Hyperspace MAIN_MENU render event around MainMenu::OnRender (a pre-empting callback skips the menu)
+        val luaIdx = if (mv.xyz.znix.xftl.hs.HS.luaActive) mv.xyz.znix.xftl.hs.lua.LuaEvents.renderPre(mv.xyz.znix.xftl.hs.lua.LuaApi.RE_MAIN_MENU) else 0
+        if (luaIdx >= 0) renderMenu(g)
+        if (mv.xyz.znix.xftl.hs.HS.luaActive) mv.xyz.znix.xftl.hs.lua.LuaEvents.renderPost(mv.xyz.znix.xftl.hs.lua.LuaApi.RE_MAIN_MENU, luaIdx)
+
+    }
+
+    private fun renderMenu(g: Graphics) {
+        checkLanguage()
+        // Under a ConfirmWindow the menu is drawn at the 0.15 focus tint, with the
+        // button that opened it left highlighted.
+        val confirming = confirmation != null
+        if (confirming) Graphics.tint = PlayerShipUI.FOCUS_TINT
+        // The art has the title in it, so on the touch canvas it keeps its top on screen.
+        if (touch) TouchArt.cover(g, shownBackground.width, shownBackground.height, main.gameContainer.width, main.gameContainer.height, fromTop = true) { drawTitle() }
+        else drawTitle()
+
+        for (button in buttons) {
+            button.draw(if (confirming) button === confirmedButton else (PadTargets.nativeFocus && button === controllerButton) || button.action != null && button.contains(mouseX, mouseY))
+        }
+        if (hsTitle == null) promotion?.getSubImage((promotionTime/0.3f).toInt().coerceAtMost(3)*80,0,80,68)?.draw(25,610)
+        if (confirming) Graphics.tint = mv.xyz.znix.xftl.rendering.Colour.white
+        welcome?.let {
+            if (touch) {
+                g.pushTransform()
+                g.translate(welcomeDx.f, welcomeDy.f)
+                it.draw(g)
+                g.popTransform()
+            } else it.draw(g)
+        }
+        confirmation?.draw(g)
+    }
+
+    private fun drawTitle() {
+        shownBackground.draw(0f, 0f)
+        val alpha = (1.5f - kotlin.math.abs(logoTime - 1.5f)) / 1.5f
+        if (hsTitle != null) {
+            // ResourceControl::RenderImage hook on MainMenu::glowy: the splash first, then the logo moved.
+            val splash = mv.xyz.znix.xftl.hs.render.HsTitleScreen.current
+            hsSplash?.let { img ->
+                val sx = if (splash!!.center) splash.x - img.width / 2 else splash.x
+                val sy = if (splash.center) splash.y - img.height / 2 else splash.y
+                img.draw(sx.f, sy.f)
+            }
+            logo.draw(hsTitle.logoX.f, hsTitle.logoY.f, mv.xyz.znix.xftl.rendering.Colour(1f, 1f, 1f, alpha))
+        } else
+        logo.draw((if (touchArt && !wideMenu) TOUCH_LOGO_X else LOGO_X).f, (if (touchArt && !wideMenu) TOUCH_LOGO_Y else LOGO_Y).f, mv.xyz.znix.xftl.rendering.Colour(1f, 1f, 1f, alpha))
+    }
+
+    /**
+     * MainMenu::MouseClick: the menu, its confirmation and its welcome box act on the press; the release does nothing
+     * here (MainMenu::MouseUp only lets go of the options' sliders).
+     */
+    override fun mousePressed(button: Int, x: Int, y: Int) {
+        confirmation?.let { it.mouseClick(button, x, y); return }
+        welcome?.let { if (button == Input.MOUSE_LEFT_BUTTON && it.click(x - welcomeDx, y - welcomeDy) != null) welcome = null; return }
+        if (button != Input.MOUSE_LEFT_BUTTON)
+            return
+
+        for (b in buttons) {
+            if (b.contains(x, y) && b.action != null) {
+                b.action.invoke()
+                return
+            }
+        }
+    }
+
+    /** What a finger taps (TouchRouter): a confirmation button, a welcome choice, a menu button. */
+    override fun liftTarget(x: Int, y: Int): Any? {
+        confirmation?.let { c -> return c.liftTarget(x, y)?.let { listOf("confirm", it) } }
+        welcome?.let { w -> return w.liftTarget(x - welcomeDx, y - welcomeDy)?.let { listOf("welcome", it) } }
+        return buttons.firstOrNull { it.contains(x, y) && it.action != null }
+    }
+
+    override fun keyPressed(key: Int, c: Char) {
+        welcome?.let { if (it.key(c) != null) welcome = null; return }
+        confirmation?.onTextInput(key, c)
+    }
+
+    private fun newGameClicked() {
+        if (!main.hasRunSave()) { main.switchToShipSelect(); return }
+        confirmedButton = hoveredButton
+        confirmation = ConfirmationWindow(SettingsContext(main, main.gameContainer.input),
+            "confirm_new_game", 380, "button_confirm", "button_cancel", accept = {
+                confirmation = null
+                main.discardSavedRun()
+                main.switchToShipSelect()
+            }, cancel = { confirmation = null }).also {
+                it.centre(main.gameContainer.width, main.gameContainer.height)
+            }
+        ftl.browser.BrowserDebug.event("ui", "confirmation.open", "message", "confirm_new_game")
+    }
+
+    private fun makeButton(name: String, y: Int, action: (() -> Unit)? = null): MenuButton {
+        // The buttons are right-aligned, anchored by the on-state texture width like vanilla (0x004ca260).
+        val onImage = getImg("img/main_menus/${name}_on.png")
+        val image = if (action == null) getImg("img/main_menus/${name}_off.png") else onImage
+        val hovered = getImg("img/main_menus/${name}_select2.png")
+        return MenuButton(image, hovered, if (touch) TOUCH_BUTTONS_X else buttonsRightX - onImage.width, y, action, name = name)
+    }
+
+    // The welcome box is laid out for the 1280x720 frame: on the touch canvas it moves to the middle.
+    private val welcomeDx get() = if (touch) main.gameContainer.width / 2 - 640 else 0
+    private val welcomeDy get() = if (touch) main.gameContainer.height / 2 - 360 else 0
+
+    private fun menuImage(path: String) = if (mv.xyz.znix.xftl.hs.HS.active) mv.xyz.znix.xftl.hs.render.HsTitleScreen.imagePath(path) else path
+
+    private fun getImg(original: String): Image {
+        val path = mv.xyz.znix.xftl.Languages.localImage(datafile, original)
+        images[path]?.let { return it }
+
+        val file = datafile.getOrNull(path)
+            ?: error("Missing main menu image '$path'")
+        val img = datafile.readImage(resourceContext, file)
+        images[path] = img
+        return img
+    }
+
+    private class MenuButton(
+        val image: Image,
+        val hovered: Image,
+        val x: Int,
+        val y: Int,
+        val action: (() -> Unit)?,
+        /** Menu items have a hit box 2px inside their art vertically; the banner has none. */
+        private val hitInset: Int = 2,
+        val name: String = ""
+    ) {
+        /** On the touch canvas [x] is inside the centred block. */
+        private val left get() = when {
+            wideMenu -> TouchMode.canvasW * 1200 / 1280 - image.width
+            TouchMode.enabled -> x + TouchMode.hudX
+            else -> x
+        }
+        private val top get() = if (wideMenu) y + WIDE_MENU_DOWN else y
+
+        val hitLeft get() = left
+        val hitTop get() = top + hitInset
+        val hitHeight get() = image.height - 2 * hitInset
+
+        fun contains(px: Int, py: Int): Boolean {
+            return px in left until left + image.width && py in top + hitInset until top + image.height - hitInset
+        }
+
+        fun draw(highlighted: Boolean) {
+            val img = if (highlighted) hovered else image
+            img.draw(left.f, top.f)
+        }
+    }
+
+    companion object {
+        private const val LOGO_X = 820
+        private const val LOGO_Y = 60
+        private const val TOUCH_BACKGROUND = "img/ipad/main_menus/main_base2.png"
+        private const val TOUCH_LOGO_X = 590
+        private const val TOUCH_LOGO_Y = 51
+        private const val TOUCH_BUTTONS_X = 544
+        private const val WIDE_MENU_DOWN = 75
+        private val wideMenu get() = TouchMode.enabled && TouchMode.canvasW >= 1280
+    }
+}

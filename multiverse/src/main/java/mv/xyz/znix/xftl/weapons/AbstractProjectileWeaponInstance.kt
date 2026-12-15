@@ -1,0 +1,616 @@
+package mv.xyz.znix.xftl.weapons
+
+import org.jdom2.Element
+import mv.xyz.znix.xftl.Animations
+import mv.xyz.znix.xftl.Ship
+import mv.xyz.znix.xftl.drones.CombatDrone
+import mv.xyz.znix.xftl.layout.Room
+import mv.xyz.znix.xftl.math.ConstPoint
+import mv.xyz.znix.xftl.math.IPoint
+import mv.xyz.znix.xftl.rendering.Graphics
+import mv.xyz.znix.xftl.savegame.ObjectRefs
+import mv.xyz.znix.xftl.savegame.RefLoader
+import mv.xyz.znix.xftl.savegame.SaveUtil
+
+abstract class AbstractProjectileWeaponInstance(type: AbstractWeaponBlueprint, ship: Ship) :
+    AbstractWeaponInstance(type, ship), IRoomTargetingWeapon, HsProjectileQueue {
+
+    // The list of all the rooms to fire at. This is required since artillery
+    // weapons and all enemy-fired weapons aim at different rooms for each shot.
+    protected val targets = ArrayList<Room>()
+
+    // This isn't derived from the targets list, since after we fire our last
+    // shot we have to keep running the firing animation until that ends.
+    override var isFiring: Boolean = false
+
+    // The number of shots we've fired on this firing cycle (from when the
+    // user or AI selected the weapon to be fired until it stops shooting).
+    // This is for charge weapon animations, NOT for chain weapons.
+    private var shotsFired: Int = 0
+
+    // This is the value of chainCount before it was incremented as
+    // weapon started firing.
+    private var firingChainCount: Int = 0
+
+    private var firingAnimationTimer: Float = 0f
+    protected var waitingToFireAt: Room? = null
+
+    // To support weapons that fire multiple shots per charge (assuming
+    // a mod adds one), we have to divide out the number of shots to get
+    // the index of the charge we're currently on.
+    private val chargeIndex: Int get() = shotsFired / hsNumShots
+
+    private val fireAnimationFrame: Int
+        get() {
+            require(isFiring)
+
+            // firingAnimationTimer resets for each shot, so we have to add
+            // an extra offset to get the time in the sequence for charger weapons.
+            val time = firingAnimationTimer + (chargeIndex + hsAnimChargeOffset) * shotFireTime
+
+            return animation.fireIndex(time, totalAnimationTime)
+        }
+
+    private val totalAnimationTime: Float get() = fireTime
+
+    /**
+     * WeaponAnimation::SetFireTime's time: the frames from the charged one to the end of the launcher animation take
+     * it. ProjectileFactory's constructor (1.6.14 0x40bff0) sets 0.25 s for lasers, missiles and bursts and 1 s for
+     * a weapon with more than one charge level; Hyperspace `<fireTime>` replaces it.
+     */
+    internal var fireTime: Float = type.hs?.fireTime?.takeIf { it != 0f }
+        ?: if ((type.chargeLevels ?: 1) > 1) 1f else Animations.PROJECTILE_WEAPON_FIRE_TIME
+
+    /**
+     * The time of one shot's segment: WeaponAnimation::Update splits the frames after the charged one into
+     * iChargeLevels segments of (frames - charged) / iChargeLevels frames (integer division); a single-charge weapon
+     * plays them all per shot.
+     */
+    internal val shotFireTime: Float
+        get() {
+            if (maxTotalCharges <= 1) return fireTime
+            val span = animation.length - animation.chargedFrame
+            if (span <= 0) return fireTime
+            return fireTime * (span / maxTotalCharges) / span
+        }
+
+    internal var entryAngle: Float = 0f
+
+    /**
+     * Hyperspace `<simultaneousFire>` (CustomWeapons.cpp ProjectileFactory::GetProjectile / WeaponAnimation::StartFire):
+     * the whole volley leaves on the first shot's fire frame, from that shot's position (the charge-flak offset fix),
+     * and a charge weapon's animation starts at the segment of its last charge (iChargedFrame + chargeLength *
+     * boostLevel). [hsAnimChargeOffset] is that jump, in charges.
+     */
+    private val hsSimultaneousFire: Boolean get() = mv.xyz.znix.xftl.hs.HS.active && type.hs?.simultaneousFire == true
+    private var hsAnimChargeOffset: Int = 0
+
+    /** The charges of the volley being fired (WeaponAnimation::boostLevel + 1 while it fires), 0 when idle. */
+    var hsVolleyCharges: Int = 0
+        private set
+
+    /** Hyperspace ProjectileFactory::queuedProjectiles: the shots of the volley still to leave. */
+    val hsQueuedShots: Int get() = if (hsQueueMode) hsQueue.size else targets.size + if (waitingToFireAt != null) 1 else 0
+
+    /**
+     * Hyperspace ProjectileFactory::queuedProjectiles (CustomWeapons.cpp Update rewrite): the volley's projectiles,
+     * constructed in target order when the weapon fires and handed out from the back by [hsGetProjectile]. The
+     * rooms in [targets] / [waitingToFireAt] only time the fire frames while this is in use.
+     */
+    override val hsQueue = ArrayList<AbstractProjectile>()
+    override var hsFiredOnce: Boolean = false
+
+    /** WeaponAnimation::bFireShot: set at a fire frame, consumed by the next GetProjectile (FireShot()). */
+    private var hsFireShot = false
+    internal val hsFireShotPending: Boolean get() = hsFireShot
+
+    /** The fire animation's time past the charged frame (0 while idle): the Lua view of anim.tracker. */
+    internal val hsFireSequenceTime: Float
+        get() = if (!isFiring) 0f else firingAnimationTimer + (chargeIndex + hsAnimChargeOffset) * shotFireTime
+
+    private val hsQueueMode: Boolean get() = mv.xyz.znix.xftl.hs.HS.active
+
+    /** Set when a volley is fired; the next [update] starts the fire animation without advancing it. */
+    private var hsStartPending = false
+
+    /** WeaponBlueprint::miniProjectiles size of a BURST launcher, 0 for everything else. */
+    protected open val hsMiniCount: Int get() = 0
+
+    // Where our shots leave the ship. None of this is serialised, since it's
+    // worked out again each time we launch a shot: weapons can be dragged to
+    // another slot, and the mount a shot leaves from is that of the slot the
+    // weapon is in at that moment (ProjectileFactory::Update 0x40dc80 asks the
+    // weapon's current mount for the fire location on every shot).
+    // Artillery weapons aren't in a hardpoint, they're given the position.
+    private var projectileSpawnPos: IPoint? = null
+    private var projectileSpawnChargeOffset: IPoint = ConstPoint.ZERO
+    private var artilleryOrigin: IPoint? = null
+
+    override fun update(dt: Float, chargeTime: Float, canCharge: Boolean) {
+        super.update(dt, chargeTime, canCharge)
+
+        // We shouldn't need to check targets.isEmpty here, but do
+        // so anyway just in case to avoid getting in a situation where
+        // we haven't fired all of our shots.
+        if (!isFiring && targets.isEmpty()) {
+            // A volley still queued from a frame the weapon system could not take it (hsPreparedShotAllowed)
+            if (hsFireShot && hsQueue.isNotEmpty() && hsPreparedShotAllowed) hsDrain()
+            return
+        }
+
+        // If we're powered off, instantly stop firing.
+        if (!isPowered) {
+            stopFiring()
+            return
+        }
+
+        // The fire frame set WeaponAnimation::bFireShot last frame; ShipManager drains the factory (GetProjectile until
+        // it returns nothing: one shot, a burst's pieces or a simultaneousFire volley) on the frame after it, as the
+        // HS oracle shows (wp4-queue: first shot one frame after the browser's fire frame, every family).
+        if (hsFireShot && hsPreparedShotAllowed) hsDrain()
+
+        // Hyperspace ProjectileFactory::Update: the volley is built, the launcher's WeaponAnimation::Update runs (not
+        // firing yet) and only then StartFire, so the fire animation first advances on the next frame.
+        if (hsStartPending) hsStartPending = false
+        else firingAnimationTimer += dt
+
+        // Surprisingly, weapons charge while firing.
+
+        // Calculate the current frame, without taking into account multiple charges.
+        // Otherwise all but the first shot would fire instantly.
+        val singleChargeFrame = animation.fireIndex(firingAnimationTimer, totalAnimationTime)
+
+        if (waitingToFireAt != null && singleChargeFrame >= animation.fireFrame) {
+            if (shotsFired == 0) browserRecordVolley(waitingToFireAt!!.ship)
+            if (hsQueueMode) {
+                hsFireShot = true
+                waitingToFireAt = null
+                if (hsSimultaneousFire) targets.clear()
+            } else {
+            fireFrameHit()
+            waitingToFireAt = null
+            }
+            if (!hsQueueMode && hsSimultaneousFire && targets.isNotEmpty()) {
+                while (targets.isNotEmpty()) {
+                    waitingToFireAt = targets.removeAt(targets.lastIndex)
+                    fireFrameHit()
+                    waitingToFireAt = null
+                }
+                damageCloak()
+            }
+        }
+
+        if (firingAnimationTimer >= shotFireTime) {
+            if (targets.isEmpty()) {
+                if (hsFireShot && hsPreparedShotAllowed) hsDrain()
+                if (hsFireShot && hsQueue.isNotEmpty()) {
+                    // the animation ends; the queued volley waits for the weapon system (still powered, not deleted)
+                    val held = ArrayList(hsQueue)
+                    stopFiring()
+                    hsQueue += held
+                    hsFireShot = true
+                } else stopFiring()
+            } else {
+                shotsFired++
+                // WeaponAnimation::Update (0x4609e0) runs one continuous tracker over the charge segments: the next
+                // segment starts where this one overshot (HS oracle wp4-queue, LASER_CHARGEGUN anim.tracker times).
+                val overshoot = firingAnimationTimer - shotFireTime
+                primeShot()
+                firingAnimationTimer = overshoot
+            }
+        }
+    }
+
+    override fun render(g: Graphics) {
+        if (isFiring) {
+            val frame = animation.spriteAt(ship.sys, fireAnimationFrame)
+            frame.draw(0f, 0f)
+
+            // Keep rendering the chain lights even when firing
+            renderChainChargeLights()
+        } else {
+            super.render(g)
+        }
+    }
+
+    /**
+     * The ship-space position a shot of the given charge leaves from, as set by
+     * the hardpoint the weapon is in right now.
+     */
+    fun spawnPosition(charge: Int): IPoint {
+        updateSpawnFromHardpoint()
+        return projectileSpawnPos!! + projectileSpawnChargeOffset * charge
+    }
+
+    private fun updateSpawnFromHardpoint() {
+        // Artillery keeps the position it was fired from.
+        if (artilleryOrigin != null)
+            return
+
+        val weapons = ship.weapons ?: return
+        if (ship.hardpoints.none { it.weapon === this })
+            return
+
+        val firePos = animation.firePoint
+        val spawnPos = weapons.getProjectileSpawnPos(this, firePos)
+        projectileSpawnPos = spawnPos
+
+        // Find the change in position for each subsequent shot in a charge weapon.
+        val offsetFirePos = firePos + ConstPoint(-animation.chargeOffset, 0)
+        val offsetSpawn = weapons.getProjectileSpawnPos(this, offsetFirePos)
+        projectileSpawnChargeOffset = offsetSpawn - spawnPos
+    }
+
+    protected open fun fireFrameHit() {
+        val aimedRoom = waitingToFireAt!!
+        val projectile = if (mv.xyz.znix.xftl.hs.HS.active) {
+            val initial = spawnPosition(chargeIndex) + ship.weaponFireDirection * launchAdvance
+            val context = mv.xyz.znix.xftl.hs.weapons.HsProjectileConstruction.Context(
+                mv.xyz.znix.xftl.math.ConstFPoint(initial.x.toFloat(), initial.y.toFloat()), aimedRoom.pixelCentre,
+                ship, mv.xyz.znix.xftl.hs.weapons.HsWeapons.shipId(ship))
+            mv.xyz.znix.xftl.hs.weapons.HsProjectileConstruction.with(context) { buildProjectile(aimedRoom) }
+        } else buildProjectile(aimedRoom)
+        projectile.entryAngle = entryAngle
+        launchProjectile(projectile)
+
+        // For the chain ion, mark the projectile as doing more damage
+        if (type.boost?.type == AbstractWeaponBlueprint.BoostType.DAMAGE) {
+            projectile.chainDamage = (type.boost!!.perShot * firingChainCount).toInt()
+        }
+
+        type.launchSounds?.get()?.play()
+    }
+
+    /**
+     * How far past the fire point a projectile starts, along the direction
+     * the ship fires in. ProjectileFactory::Update (0x40dc80) moves missiles
+     * (blueprint type MISSILES) 16 pixels that way, and nothing else.
+     */
+    protected open val launchAdvance: Int get() = 0
+
+    protected fun launchProjectile(projectile: AbstractProjectile) {
+        // Charge weapons shift a bit on each launch.
+        val spawnPos = spawnPosition(chargeIndex) + ship.weaponFireDirection * launchAdvance
+
+        // Depending on whether we're the player or enemy ship, we need
+        // to fly in different directions as they're angled differently.
+        val endPos = spawnPos + ship.weaponFireDirection * 5000
+
+        projectile.setInitialPath(spawnPos, endPos)
+        // Native keeps the actual destination target separately from the outgoing heading.
+        if (mv.xyz.znix.xftl.hs.HS.active && projectile is AbstractWeaponProjectile)
+            projectile.targetPos = projectile.calculateTargetPosition()
+
+        ship.projectiles += projectile
+
+        // Hyperspace ProjectileFactory::GetProjectile (priority -1000): PROJECTILE_FIRE.
+        if (mv.xyz.znix.xftl.hs.HS.luaActive) mv.xyz.znix.xftl.hs.weapons.HsWeaponsLua.projectileFire(projectile, this)
+    }
+
+    /**
+     * ProjectileFactory::Update (HS rewrite, CustomWeapons.cpp): the volley is constructed when the weapon fires, one
+     * projectile per target in target order, the idx-th at the fire location moved by iChargeOffset * idx (missiles
+     * 16 px further along the firing direction); entryAngle, then the chain damage boost ((boostLevel - 1) * amount).
+     */
+    protected open fun hsConstructVolley(aims: List<Room>) {
+        hsQueue.clear()
+        for ((idx, room) in aims.withIndex()) hsQueue += hsConstruct(room, idx) { buildProjectile(room) }
+    }
+
+    protected fun <P : AbstractWeaponProjectile> hsConstruct(room: Room, idx: Int, build: () -> P): P {
+        val initial = spawnPosition(idx) + ship.weaponFireDirection * launchAdvance
+        val context = mv.xyz.znix.xftl.hs.weapons.HsProjectileConstruction.Context(
+            mv.xyz.znix.xftl.math.ConstFPoint(initial.x.toFloat(), initial.y.toFloat()), room.pixelCentre,
+            ship, mv.xyz.znix.xftl.hs.weapons.HsWeapons.shipId(ship))
+        val projectile = mv.xyz.znix.xftl.hs.weapons.HsProjectileConstruction.with(context, build)
+        projectile.entryAngle = entryAngle
+        projectile.setInitialPath(initial, initial + ship.weaponFireDirection * 5000)
+        projectile.targetPos = projectile.calculateTargetPosition()
+        if (type.boost?.type == AbstractWeaponBlueprint.BoostType.DAMAGE)
+            projectile.chainDamage = (type.boost!!.perShot * firingChainCount).toInt()
+        return projectile
+    }
+
+    /** ShipManager's loop over the factory: every projectile GetProjectile hands out enters its owner's space. */
+    /**
+     * WeaponSystem::GetPreparedProjectile (1.6.14 0x636a10, 1.6.9 0x610980) asks the factories for a shot only while the
+     * weapon system is Functioning (vtable +0x2c, 0x63a960 / 0x6153d0: powered, which a system holding only weapons of
+     * power 0 is not). HS oracle ps-b3-arm: PSB3_W_LASER (no `<power>`) charges and fires with the system at 0 bars,
+     * but its shot leaves only once the system gets a bar; an enemy's never leaves.
+     */
+    private val hsPreparedShotAllowed: Boolean
+        get() {
+            val weapons = ship.weapons ?: return true
+            if (ship.hardpoints.none { it.weapon === this }) return true
+            return weapons.powerSupplied > 0
+        }
+
+    private fun hsDrain() {
+        while (true) {
+            val projectile = hsGetProjectile() ?: break
+            if (projectile !in ship.projectiles) ship.projectiles += projectile
+        }
+    }
+
+    /**
+     * ProjectileFactory::GetProjectile. Native 0x40d120: with FireShot() (the fire frame) a non-empty queue plays a
+     * launch sound (not for a bomb, nor for a burst with fewer left than its pieces), FiredWeapon on the cloak when the
+     * queue holds NumTargetsRequired, pops the back and sets bFiredOnce; without FireShot only a burst with fewer
+     * left than its pieces pops. Hyperspace (CustomWeapons.cpp): a burst keeps popping until a whole number of
+     * groups is left and the group takes the position of its first piece (the charge flak offset fix);
+     * simultaneousFire keeps popping until the queue is empty; then PROJECTILE_FIRE(projectile, weapon)
+     * (priority -1000, outermost).
+     */
+    override fun hsGetProjectile(): AbstractProjectile? {
+        val fireShot = hsFireShot
+        hsFireShot = false
+        val queue = hsQueue
+        val minis = hsMiniCount
+        val burst = minis > 0
+        var ret: AbstractProjectile? = null
+        if (queue.isNotEmpty()) {
+            val n = queue.size
+            val partial = burst && n < minis
+            if (fireShot || partial) {
+                if (fireShot && !partial) type.launchSounds?.get()?.play()
+                val required = if (maxTotalCharges > 1) maxOf(1, totalReadyCharges) else hsNumShots
+                if (required == n) damageCloak()
+                ret = queue.removeAt(queue.lastIndex)
+                hsFiredOnce = true
+            }
+        }
+        if (queue.isNotEmpty()) {
+            if (fireShot && hsSimultaneousFire) HsProjectileQueue.simultaneousFireWeapon = this
+            val simultaneous = HsProjectileQueue.simultaneousFireWeapon === this
+            if (burst) {
+                if (!fireShot && ret == null) {
+                    if (queue.size % minis != 0) return hsFired(queue.removeAt(queue.lastIndex))
+                    else if (simultaneous) ret = queue.removeAt(queue.lastIndex)
+                }
+                if (ret != null) {
+                    val i = (queue.size / minis) * minis
+                    if (i < queue.size) {
+                        for (j in i + 1 until queue.size) hsPlaceAt(queue[j], queue[i])
+                        hsPlaceAt(ret, queue[i])
+                    }
+                }
+            } else if (simultaneous && !fireShot && ret == null) ret = queue.removeAt(queue.lastIndex)
+        } else if (HsProjectileQueue.simultaneousFireWeapon === this) HsProjectileQueue.simultaneousFireWeapon = null
+        return hsFired(ret)
+    }
+
+    private fun hsFired(projectile: AbstractProjectile?): AbstractProjectile? {
+        if (projectile != null && mv.xyz.znix.xftl.hs.HS.luaActive)
+            mv.xyz.znix.xftl.hs.weapons.HsWeaponsLua.projectileFire(projectile, this)
+        return projectile
+    }
+
+    /**
+     * position and last_position copied from another queued projectile; the heading and the target stay
+     * (CustomWeapons.cpp GetProjectile copies only those two). [AbstractProjectile.targetPos] is a live view of the
+     * projectile's mutable point, which setInitialPath overwrites, so the target is copied out first.
+     */
+    private fun hsPlaceAt(projectile: AbstractProjectile, from: AbstractProjectile) {
+        val target = projectile.targetPos.let {
+            if (it is mv.xyz.znix.xftl.math.FPoint) mv.xyz.znix.xftl.math.ConstFPoint(it.xf, it.yf) else mv.xyz.znix.xftl.math.ConstFPoint(it.x.toFloat(), it.y.toFloat())
+        }
+        val at = from.position
+        val far = mv.xyz.znix.xftl.math.ConstFPoint(at.xf + ship.weaponFireDirection.x * 5000f, at.yf + ship.weaponFireDirection.y * 5000f)
+        projectile.setInitialPath(at, far)
+        projectile.targetPos = target
+        val last = from.hsExt?.lastPosition
+        if (last != null) projectile.hsExt?.lastPosition?.set(last)
+    }
+
+    override fun fire(targetSource: () -> Room) {
+        check(!isFiring) { "Cannot file while already firing!" }
+
+        // This weapon is firing from its own hardpoint.
+        artilleryOrigin = null
+
+        for (i in 0 until totalReadyCharges * hsNumShots) {
+            targets.add(targetSource())
+        }
+
+        // Store the current chain count, in case we need it for the ion charger.
+        // (we need the pre-firing value, as it determines the projectile damage)
+        firingChainCount = chainCount
+
+        // Hyperspace ProjectileFactory::Fire: currentEntryAngle = random32() % 360 degrees (oracle wp4-queue).
+        entryAngle = if (hsQueueMode) Math.toRadians((mv.xyz.znix.xftl.hs.weapons.HsWeapons.r32() % 360).toDouble()).toFloat()
+            else (ftl.browser.BrowserRandom.nextDouble() * Math.PI * 2).toFloat()
+        if (hsSimultaneousFire && maxTotalCharges > 1) hsAnimChargeOffset = totalReadyCharges - 1
+        hsVolleyCharges = totalReadyCharges
+        fire()
+        if (hsQueueMode) { hsConstructVolley(targets); hsStartPending = true; hsSpendMissiles() }
+        primeShot()
+    }
+
+    override fun fireFromDrone(drone: CombatDrone, target: Room) {
+        // If this is a multi-shot weapon, only fire a single shot.
+        // We don't have any way of doing more than that.
+
+        // SpaceDrone::GetNextProjectile (0x429ee0) builds the shot at Point((int)x, (int)y) of the drone: whole pixels,
+        // cut toward zero (native 1.6.14 drone-order probe 5), as the defence drone's laser.
+        val position = drone.flightController.position
+        val start = mv.xyz.znix.xftl.math.ConstFPoint(position.xf.toInt().toFloat(), position.yf.toInt().toFloat())
+        val projectile = if (mv.xyz.znix.xftl.hs.HS.active) {
+            val context = mv.xyz.znix.xftl.hs.weapons.HsProjectileConstruction.Context(
+                start, target.pixelCentre, target.ship,
+                mv.xyz.znix.xftl.hs.weapons.HsWeapons.shipId(drone.ownerShip))
+            mv.xyz.znix.xftl.hs.weapons.HsProjectileConstruction.with(context) { buildProjectile(target) }
+        } else buildProjectile(target)
+        // Hyperspace SpaceDrone::GetNextProjectile (priority -100): DRONE_FIRE may stop the shot.
+        if (mv.xyz.znix.xftl.hs.HS.luaActive && mv.xyz.znix.xftl.hs.weapons.HsWeaponsLua.droneFire(projectile, drone)) return
+        target.ship.projectiles += projectile
+
+        // Draw the projectile on top of the ship. By default it's
+        // set to draw under the ship, as it expects to be launched
+        // from one ship area to another, at which point it switches this.
+        projectile.drawUnderShip = false
+
+        // Prevent defence drones from firing on this shot.
+        projectile.firedByDrone = true
+
+        projectile.setInitialPath(start, projectile.calculateTargetPosition())
+        if (mv.xyz.znix.xftl.hs.HS.active) projectile.hsCurrentSpace = target.ship
+
+        type.launchSounds?.get()?.play()
+    }
+
+    /**
+     * Artillery.loadSystem: the mount the artillery fires from, which the save does not hold. The original asks the mount
+     * for the fire location on every shot (ProjectileFactory::Update 0x40dc80, WeaponAnimation::GetFireLocation), so a
+     * burst saved between two shots goes on from it after Continue; without it the next shot had no spawn position.
+     */
+    fun restoreArtilleryOrigin(origin: IPoint) {
+        artilleryOrigin = origin
+        projectileSpawnPos = origin
+        projectileSpawnChargeOffset = ConstPoint.ZERO
+    }
+
+    open fun fireFromArtillery(possibleTargets: List<Room>, origin: IPoint) {
+        artilleryOrigin = origin
+        projectileSpawnPos = origin
+        projectileSpawnChargeOffset = ConstPoint.ZERO
+
+        val remaining = ArrayList(possibleTargets)
+
+        // Pick as many shots as required, while avoiding targeting the
+        // same room with more than one projectile.
+        // (Note that flak overrides this function since it doesn't
+        //  have this requirement)
+        for (i in 0 until hsNumShots) {
+            val target = remaining.random(ftl.browser.BrowserRandom)
+            remaining.remove(target)
+            targets += target
+        }
+
+        entryAngle = (ftl.browser.BrowserRandom.nextDouble() * Math.PI * 2).toFloat()
+
+        // This applies boost for artillery weapons
+        // Eg multiverse's playable flagship.
+        fire()
+        if (hsQueueMode) { hsConstructVolley(targets); hsSpendMissiles() }
+
+        primeShot()
+    }
+
+    override fun onJump() {
+        super.onJump()
+
+        // Whatever we were firing at was left behind at the previous beacon
+        // (GitHub issue #55).
+        stopFiring()
+        waitingToFireAt = null
+    }
+
+    protected fun stopFiring() {
+        isFiring = false
+        targets.clear()
+        // A depowered/cancelled burst cannot retain a primed shot at a ship
+        // which may later be destroyed. Do not revive it after power/restore.
+        waitingToFireAt = null
+
+        // Save space in the savefile, as these aren't written if they're zero.
+        entryAngle = 0f
+        firingAnimationTimer = 0f
+        shotsFired = 0
+        firingChainCount = 0
+        hsAnimChargeOffset = 0
+        hsVolleyCharges = 0
+        // ProjectileFactory::Update unpowered: the queued projectiles are deleted (a jump leaves them behind too).
+        hsQueue.clear()
+        hsFireShot = false
+        hsStartPending = false
+        if (HsProjectileQueue.simultaneousFireWeapon === this) HsProjectileQueue.simultaneousFireWeapon = null
+    }
+
+    override fun saveToXML(elem: Element, refs: ObjectRefs) {
+        super.saveToXML(elem, refs)
+
+        // The rest of a volley aimed at a ship that was destroyed or jumped away mid-burst has nothing to hit
+        // and the save holds no such ship: save the weapon as done firing.
+        val aimedAt = listOfNotNull(waitingToFireAt) + targets
+        if (aimedAt.any { !refs.isRegistered(it.ship) } || hsQueue.any { !refs.isRegistered(it.targetShip) })
+            return
+
+        if (waitingToFireAt != null) {
+            val fireAtElem = Element("waitingToFireAt")
+            SaveUtil.addAttr(fireAtElem, "ship", refs[waitingToFireAt!!.ship])
+            SaveUtil.addAttrInt(fireAtElem, "roomId", waitingToFireAt!!.id)
+            elem.addContent(fireAtElem)
+        }
+
+        SaveUtil.addTagFloat(elem, "entryAngle", entryAngle, 0f)
+        SaveUtil.addTagBoolIfTrue(elem, "isFiring", isFiring)
+        SaveUtil.addTagFloat(elem, "fireAnimationTimer", firingAnimationTimer, 0f)
+        SaveUtil.addTagInt(elem, "shotsFired", shotsFired, 0)
+        SaveUtil.addTagInt(elem, "firingChainCount", firingChainCount, 0)
+        SaveUtil.addTagInt(elem, "hsAnimChargeOffset", hsAnimChargeOffset, 0)
+
+        for (target in targets) {
+            val targetElem = Element("target")
+            SaveUtil.addAttr(targetElem, "ship", refs[target.ship])
+            SaveUtil.addAttrInt(targetElem, "roomId", target.id)
+            elem.addContent(targetElem)
+        }
+
+        // The constructed volley (queuedProjectiles), front to back.
+        for (projectile in hsQueue) {
+            val queuedElem = Element("hsQueued")
+            SaveUtil.addAttr(queuedElem, "loadType", projectile.serialisationType)
+            projectile.saveToXML(queuedElem, refs)
+            elem.addContent(queuedElem)
+        }
+        SaveUtil.addTagBoolIfTrue(elem, "hsFiredOnce", hsFiredOnce)
+    }
+
+    override fun loadFromXML(elem: Element, refs: RefLoader) {
+        super.loadFromXML(elem, refs)
+
+        entryAngle = SaveUtil.getOptionalTagFloat(elem, "entryAngle") ?: 0f
+        firingAnimationTimer = SaveUtil.getOptionalTagFloat(elem, "fireAnimationTimer") ?: 0f
+        isFiring = SaveUtil.getOptionalTagBool(elem, "isFiring") ?: false
+        shotsFired = SaveUtil.getOptionalTagInt(elem, "shotsFired") ?: 0
+        firingChainCount = SaveUtil.getOptionalTagInt(elem, "firingChainCount") ?: 0
+        hsAnimChargeOffset = SaveUtil.getOptionalTagInt(elem, "hsAnimChargeOffset") ?: 0
+
+        val waitingToFireAtElem = elem.getChild("waitingToFireAt")
+        if (waitingToFireAtElem != null) {
+            val roomId = SaveUtil.getAttrInt(waitingToFireAtElem, "roomId")
+            val shipRef = SaveUtil.getAttr(waitingToFireAtElem, "ship")
+            refs.asyncResolve(Ship::class.java, shipRef) { waitingToFireAt = it!!.rooms[roomId] }
+        }
+
+        for (targetElem in elem.getChildren("target")) {
+            val roomId = SaveUtil.getAttrInt(targetElem, "roomId")
+            val shipRef = SaveUtil.getAttr(targetElem, "ship")
+            refs.asyncResolve(Ship::class.java, shipRef) { targets += it!!.rooms[roomId] }
+        }
+
+        hsFiredOnce = SaveUtil.getOptionalTagBool(elem, "hsFiredOnce") ?: false
+        hsQueue.clear()
+        val queued = elem.getChildren("hsQueued")
+        val slots = arrayOfNulls<AbstractProjectile>(queued.size)
+        for ((i, queuedElem) in queued.withIndex()) {
+            IProjectile.loadFromXML(ship.sys, queuedElem, refs, SaveUtil.getAttr(queuedElem, "loadType")) {
+                slots[i] = it as AbstractProjectile
+                hsQueue.clear(); slots.filterNotNullTo(hsQueue)
+            }
+        }
+    }
+
+    private fun primeShot() {
+        isFiring = true
+        waitingToFireAt = targets.removeAt(targets.lastIndex)
+        firingAnimationTimer = 0f
+
+        // Damage the cloak when the last shot is fired (Hyperspace: GetProjectile decides, see hsGetProjectile)
+        if (targets.isEmpty() && !hsQueueMode) {
+            damageCloak()
+        }
+    }
+
+    protected abstract fun buildProjectile(target: Room): AbstractWeaponProjectile
+}
