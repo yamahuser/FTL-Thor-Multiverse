@@ -243,7 +243,7 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
                 return Rect(Math.round(src.left*sx),Math.round(src.top*sy),Math.round(src.right*sx),Math.round(src.bottom*sy))
             }
             areas.clear()
-            c.drawBitmap(if(page==1) consoleBackground(0xff819394.toInt(),0xffac835a.toInt()) else starBack,null,Rect(0,0,width,height),null)
+            c.drawBitmap(starBack,null,Rect(0,0,width,height),null)
             fun draw(src:Rect,l:Float,t:Float,r:Float,b:Float,active:Boolean=true,enemy:Boolean=false,alignX:Float=.5f,wholeCell:Boolean=false,stretch:Float=1f) {
                 if(src.isEmpty)return
                 val dest=RectF(l*width,t*height,r*width,b*height)
@@ -273,42 +273,10 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
             }
             inspectDest.setEmpty()
             when(page) {
-                1 -> {
-                    val layout=console ?: return
-                    // THOR-PERSONAL (Claude, 2026-12-02): out of combat the upper screen already shows the whole HUD,
-                    // so hull, scrap, oxygen and the crew list stay up there. The lower screen keeps what you press:
-                    // the jump/ship/cargo/store row, the systems (left), subsystems and crew abilities (right) and
-                    // the weapon and drone boxes in a full-width row of their own. Plates in consoleBackground match.
-                    // The jump button (with the speed buttons above it) gets a big cell; a tap anywhere in a nav
-                    // cell lands on that button (wholeCell), so they are easy to hit with a thumb.
-                    // The game's nav rects carry a lot of empty margin: trim each to its drawn pixels first.
-                    val nav=layout.nav.map { trimmed(bitmap,it) }
-                    nav.firstOrNull()?.let { draw(it,.135f,.015f,.575f,.240f,wholeCell=true,stretch=1.7f) }
-                    val rest=nav.drop(1).filterNot { it.isEmpty || it.width() < 12 }
-                    if (rest.isNotEmpty()) {
-                        // two rows once there are three or more, so each button gets a bigger cell
-                        val rows=if (rest.size >= 3) 2 else 1
-                        val cols=(rest.size+rows-1)/rows
-                        val cw=.410f/cols; val ch=.222f/rows
-                        rest.forEachIndexed { i,rect ->
-                            val x=.582f+(i%cols)*cw; val y=.016f+(i/cols)*ch
-                            draw(rect,x+.006f,y+.006f,x+cw-.006f,y+ch-.006f,wholeCell=true,stretch=1.3f)
-                        }
-                    }
-                    val split=layout.armsLeft
-                    // every block is trimmed to its drawn pixels so it fills its plate
-                    if (split > 0 && split < layout.end) {
-                        draw(trimmed(bitmap,Rect(0,layout.stripTop,split,720)),.022f,.278f,.638f,.692f,stretch=1.3f)
-                        draw(trimmed(bitmap,Rect(split,layout.armsTop,layout.end,720)),.020f,.732f,.980f,.976f,stretch=1.3f)
-                    } else {
-                        draw(trimmed(bitmap,Rect(0,layout.stripTop,layout.end,720)),.022f,.278f,.638f,.976f,stretch=1.3f)
-                    }
-                    // the HS info magnifier (from x 1195) stays on the upper screen, so the subsystems draw larger
-                    val subs=trimmed(bitmap,Rect(layout.subs).apply { right=minOf(right,1192) })
-                    draw(subs,.672f,.278f,.978f,if (abilities.isEmpty()) .692f else .500f,stretch=1.3f)
-                    drawAbilities(c, RectF(width*.675f,height*.525f,width*.978f,height*.660f), abilities)
-
-                }
+                // Between fights (Claude, 2026-12-15): the upper screen already shows the whole HUD, so the lower
+                // screen no longer repeats its panels, zoomed. It looks like a fight: the starfield, the pause button,
+                // the clock and the crew abilities; Jump, Ship, Store and Menu are buttons on top (updateDeckButtons).
+                1 -> drawAbilities(c, RectF(width*.025f,height*.802f,width*.975f,height*.868f), abilities)
                 2 -> {
                     val readouts = combatReadouts
                     hull?.let { draw(it,.015f,.16f,.985f,if (abilities.isEmpty()) .87f else .795f,enemy=true) }
@@ -495,8 +463,12 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
     }
     private val pauseButton = deckButton("Pause") { state, _ -> state.toggleQuickPause() }
     private val menuButton = deckButton("Menu") { state, page ->
-        if (page == 2 && !state.shipUI.thorAiming()) state.shipUI.showPauseWindow()
+        if (page in 1..2 && !state.shipUI.thorAiming()) state.shipUI.showPauseWindow()
     }
+    private val jumpButton = deckButton("Jump") { state, page -> if (page == 1) state.shipUI.openJumpMap() }.apply { textSize = 30f }
+    private val shipButton = deckButton("Ship") { state, page -> if (page == 1) state.shipUI.openUpgrades() }
+    private val storeButton = deckButton("Store") { state, page -> if (page == 1) state.shipUI.openStore() }
+    private val travelButtons get() = listOf(jumpButton, shipButton, storeButton)
     private val cancelButton = deckButton("Cancel aim") { state, page ->
         if (page == 2) state.shipUI.cancelDeckTargeting()
     }
@@ -659,15 +631,13 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
         setTextColor(0xffb8c7c3.toInt())
         setShadowLayer(3f, 0f, 1f, 0xff000000.toInt())
     }
-    private var statusStacked = false
     private val statusTick = object : Runnable {
         override fun run() {
             val battery = context.getSystemService(BatteryManager::class.java)
             val level = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
             val charging = battery?.isCharging == true
             val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date())
-            val gap = if (statusStacked) "\n" else "   "
-            val text = if (level in 0..100) "$time$gap${if (charging) "⚡" else ""}$level%" else time
+            val text = if (level in 0..100) "$time   ${if (charging) "⚡" else ""}$level%" else time
             if (statusLine.text != text) statusLine.text = text
             statusLine.setTextColor(if (level in 0..15 && !charging) 0xffff8a7a.toInt() else 0xffb8c7c3.toInt())
             handler.removeCallbacks(this)
@@ -679,6 +649,7 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
         addView(statusLine, FrameLayout.LayoutParams(1, 1))
         addView(pauseButton, FrameLayout.LayoutParams(1, 1))
         addView(menuButton, FrameLayout.LayoutParams(1, 1))
+        for (b in travelButtons) addView(b, FrameLayout.LayoutParams(1, 1))
         addView(cancelButton, FrameLayout.LayoutParams(1, 1))
         addView(targetingHint, FrameLayout.LayoutParams(1, 1))
         for (b in titleOptions) addView(b, FrameLayout.LayoutParams(1, 1))
@@ -696,7 +667,12 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
             statusLine.visibility = if (visible) View.VISIBLE else View.GONE
             if (visible) statusTick.run() else handler.removeCallbacks(statusTick)
         }
-        menuButton.visibility = if (visible && combat && !aiming) View.VISIBLE else View.GONE
+        menuButton.visibility = if (visible && !aiming) View.VISIBLE else View.GONE
+        val travel = visible && !combat
+        val store = travel && layout.store
+        jumpButton.visibility = if (travel) View.VISIBLE else View.GONE
+        shipButton.visibility = jumpButton.visibility
+        storeButton.visibility = if (store) View.VISIBLE else View.GONE
         cancelButton.visibility = if (visible && combat && aiming) View.VISIBLE else View.GONE
         targetingHint.visibility = if (visible && combat && aiming) View.VISIBLE else View.GONE
         if (!visible) return
@@ -708,17 +684,23 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
             pauseButton.textSize = 26f
         }
         placeDeckControl(pauseButton, .015f, .025f, .113f, .13f)
-        // in a fight: one line beside the pause button; between fights the Jump panel starts there, so two lines below it
-        if (statusStacked != !combat) {
-            statusStacked = !combat
-            statusLine.maxLines = if (statusStacked) 2 else 1
-            statusLine.gravity = if (statusStacked) Gravity.CENTER else Gravity.START or Gravity.CENTER_VERTICAL
-            statusTick.run()
+        placeDeckControl(statusLine, .142f, .03f, .24f, .05f)
+        placeDeckControl(menuButton, .772f, .879f, .203f, .106f)
+        if (travel) {
+            val ready = layout.ftlReady
+            val label = if (ready) "Jump" else "FTL charging"
+            if (jumpButton.text != label) {
+                jumpButton.text = label
+                jumpButton.textSize = if (ready) 30f else 22f
+                jumpButton.alpha = if (ready) 1f else .55f
+            }
+            placeDeckControl(jumpButton, .28f, .33f, .44f, .17f)
+            if (store) {
+                placeDeckControl(shipButton, .28f, .53f, .212f, .11f)
+                placeDeckControl(storeButton, .508f, .53f, .212f, .11f)
+            } else placeDeckControl(shipButton, .38f, .53f, .24f, .11f)
         }
-        if (combat) placeDeckControl(statusLine, .142f, .03f, .24f, .05f)
-        else placeDeckControl(statusLine, .015f, .165f, .113f, .085f)
         if (combat) {
-            placeDeckControl(menuButton, .772f, .879f, .203f, .106f)
             placeDeckControl(cancelButton, .772f, .879f, .203f, .106f)
             placeDeckControl(targetingHint, .685f, .062f, .294f, .09f)
             val mode = layout.targeting

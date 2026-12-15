@@ -8,7 +8,7 @@ touch only, the controller only, or both at once. The full reference, with every
 
 | Upper screen | Lower screen |
 |---|---|
-| Your ship, the hull, scrap, fuel, missiles, drones, oxygen and crew list, events and stores | In a fight: the enemy ship, big enough to target with a finger. Out of a fight: pause, Jump, Ship / Store / crew stations / Cargo, the systems and weapons, crew abilities |
+| Your ship, the hull, scrap, fuel, missiles, drones, oxygen and crew list, events and stores | In a fight: the enemy ship, big enough to target with a finger. Between fights: the same starfield with big **Jump**, **Ship**, **Store** (at a store) and **Menu** buttons, pause and crew abilities |
 | The game's menus (hangar, ship list, options, statistics) | On the title screen: the **Options** panel (mods, controller settings, saves) |
 |  | The time and battery level, next to the pause button (red below 15 %) |
 

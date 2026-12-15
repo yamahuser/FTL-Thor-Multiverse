@@ -46,7 +46,10 @@ class GameRenderer(
         val deckHull: android.graphics.Rect?,
         val combatReadouts: mv.xyz.znix.xftl.game.HostileShipUI.DeckReadouts?,
         val targeting: mv.xyz.znix.xftl.game.PlayerShipUI.DeckTargeting?,
-        val playerPaused: Boolean
+        val playerPaused: Boolean,
+        /** Between fights (page 1), read on the game thread: the FTL drive is ready / this beacon has a store. */
+        val ftlReady: Boolean = false,
+        val store: Boolean = false
     )
     internal val deckFrames = ftl.android.app.game.DeckFrames<DeckLayout>()
     private fun deckLayout(): DeckLayout {
@@ -62,7 +65,9 @@ class GameRenderer(
             deckHull?.let { android.graphics.Rect(it) },
             state?.enemyShipUI?.deckReadouts,
             if (page == 2) state?.shipUI?.deckTargeting() else null,
-            state?.isPlayerPaused == true
+            state?.isPlayerPaused == true,
+            page == 1 && state?.shipUI?.ship?.let { it.isFtlReady && it.canChargeFTL } == true,
+            page == 1 && state?.currentBeacon?.hasStore == true
         )
     }
     @Volatile var jumpProgress=-1f
