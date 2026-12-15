@@ -41,3 +41,7 @@ A and B here are the buttons printed on the Thor. Since 2026-12-01 they are swap
 Mod windows can supply custom controls. The stick can point freely where a mod does not report target bounds.
 
 Device test: `work/test-bindings.sh` in the Codex 2026-11-30 output folder (BindingsProbe) covers the bindings above on the Thor with an in-memory fixture; `work/test-crew.sh` also runs CrewProbe (L3 swap, enemy-ship crew, teleport across and back, the ability row) on a copy of a run with the Atoning Unifex.
+
+## Clock and battery
+
+The game hides Android's status bar, so the lower screen shows the time and battery level next to the pause button: on one line in a fight, on two lines under the button between fights (where the Jump panel takes the top row). The text turns red below 15 % when not charging, and updates once a minute.

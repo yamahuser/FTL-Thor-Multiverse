@@ -12,7 +12,8 @@ with the Thor's controller, touch, or both.
 - **Both screens used:** your ship and status above; the enemy, Jump, systems and weapons below, big enough to tap.
 - **Full controller support** on the Thor, including the hangar, ship list, stores, menus and aiming.
 - **Saves you can't lose:** every save keeps dated copies you can restore from the title screen.
-- **Mods cached once:** the first start with a set of mods prepares it; after that it loads in about 15 seconds.
+- **Mods cached once:** the first start with a set of mods prepares it; after that it loads in about 13 seconds.
+- **Clock and battery** on the lower screen, since the game hides the status bar.
 
 > **You need your own copy of FTL** (Steam, GOG or Humble). This project contains no FTL game files: the app reads
 > `ftl.dat` from your copy. FTL is © Subset Games. This is an unofficial fan project, not affiliated with Subset Games
@@ -60,7 +61,7 @@ Full tables: [docs/CONTROLS.md](docs/CONTROLS.md). Every detail: [docs/Thor-cont
 Built and tested on the **AYN Thor** (1920×1080 upper and 1240×1080 lower screen). It needs Android 8 or newer on a
 64-bit ARM device. Other Android devices may work; they are not tested.
 
-With the full 39-mod list on the Thor: about 48 fps in fights, about 15 s from launch to the title screen once
+With the full 39-mod list on the Thor: a steady 60 fps in fights, about 13 s from launch to the game once
 cached.
 
 ## Build from source

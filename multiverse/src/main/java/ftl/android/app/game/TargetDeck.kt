@@ -649,8 +649,34 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
         setTextColor(0xffffe3a5.toInt())
         setBackgroundColor(0xe51b303a.toInt())
     }
+    /** Clock and battery beside the pause button (Claude, 2026-12-15): the game hides the status bar on both screens. */
+    private val statusLine = TextView(context).apply {
+        visibility = View.GONE
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        textSize = 14f
+        maxLines = 1
+        isFocusable = false
+        setTextColor(0xffb8c7c3.toInt())
+        setShadowLayer(3f, 0f, 1f, 0xff000000.toInt())
+    }
+    private var statusStacked = false
+    private val statusTick = object : Runnable {
+        override fun run() {
+            val battery = context.getSystemService(BatteryManager::class.java)
+            val level = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+            val charging = battery?.isCharging == true
+            val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date())
+            val gap = if (statusStacked) "\n" else "   "
+            val text = if (level in 0..100) "$time$gap${if (charging) "⚡" else ""}$level%" else time
+            if (statusLine.text != text) statusLine.text = text
+            statusLine.setTextColor(if (level in 0..15 && !charging) 0xffff8a7a.toInt() else 0xffb8c7c3.toInt())
+            handler.removeCallbacks(this)
+            handler.postDelayed(this, 60_000L - System.currentTimeMillis() % 60_000L + 200L)
+        }
+    }
     private val deckRoot = FrameLayout(context).apply {
         addView(panel, FrameLayout.LayoutParams(-1, -1))
+        addView(statusLine, FrameLayout.LayoutParams(1, 1))
         addView(pauseButton, FrameLayout.LayoutParams(1, 1))
         addView(menuButton, FrameLayout.LayoutParams(1, 1))
         addView(cancelButton, FrameLayout.LayoutParams(1, 1))
@@ -666,6 +692,10 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
         val combat = layout.page == 2
         val aiming = layout.armed || layout.targeting?.boarders?.isNotEmpty() == true
         pauseButton.visibility = if (visible) View.VISIBLE else View.GONE
+        if ((statusLine.visibility == View.VISIBLE) != visible) {
+            statusLine.visibility = if (visible) View.VISIBLE else View.GONE
+            if (visible) statusTick.run() else handler.removeCallbacks(statusTick)
+        }
         menuButton.visibility = if (visible && combat && !aiming) View.VISIBLE else View.GONE
         cancelButton.visibility = if (visible && combat && aiming) View.VISIBLE else View.GONE
         targetingHint.visibility = if (visible && combat && aiming) View.VISIBLE else View.GONE
@@ -678,6 +708,15 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
             pauseButton.textSize = 26f
         }
         placeDeckControl(pauseButton, .015f, .025f, .113f, .13f)
+        // in a fight: one line beside the pause button; between fights the Jump panel starts there, so two lines below it
+        if (statusStacked != !combat) {
+            statusStacked = !combat
+            statusLine.maxLines = if (statusStacked) 2 else 1
+            statusLine.gravity = if (statusStacked) Gravity.CENTER else Gravity.START or Gravity.CENTER_VERTICAL
+            statusTick.run()
+        }
+        if (combat) placeDeckControl(statusLine, .142f, .03f, .24f, .05f)
+        else placeDeckControl(statusLine, .015f, .165f, .113f, .085f)
         if (combat) {
             placeDeckControl(menuButton, .772f, .879f, .203f, .106f)
             placeDeckControl(cancelButton, .772f, .879f, .203f, .106f)
@@ -724,7 +763,7 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
         setContentView(deckRoot)
     }
     override fun onStart(){super.onStart();live=true;handler.post(tick)}
-    override fun onStop(){live=false;handler.removeCallbacks(tick);clearGesture();super.onStop()}
+    override fun onStop(){live=false;handler.removeCallbacks(tick);handler.removeCallbacks(statusTick);statusLine.visibility=View.GONE;clearGesture();super.onStop()}
     private fun capture(){
         if(!live)return
         if(!game.holder.surface.isValid || game.width<2){handler.postDelayed(tick,80);return}
