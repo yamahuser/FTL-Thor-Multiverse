@@ -177,6 +177,26 @@ class StoreWindow(val game: InGameState, val ship: Ship, val store: StoreData, p
         sellTab = !sellTab
     }
 
+    /** The controller starts on the first thing for sale, not the Sell tab. */
+    override val controllerStart: Button?
+        get() = buttons.firstOrNull { it is HsBoxButton } ?: buttons.firstOrNull { it === fuelButton }
+
+    /** Past the left or right edge of the items, the D-pad turns the page (Hyperspace's arrow keys do the same). */
+    override fun controllerEdge(key: Int): Boolean {
+        val hs = hsStore ?: return false
+        if (sellTab || hsConfirm != null) return false
+        when (key) {
+            Input.KEY_RIGHT -> hs.nextPage()
+            Input.KEY_LEFT -> hs.previousPage()
+            else -> return false
+        }
+        updateButtons()
+        return true
+    }
+
+    /** The controller's left and right go through [controllerButton] (moving, then turning the page at the edge). */
+    val controllerOwnsArrows: Boolean get() = hsConfirm == null
+
     var sellTab: Boolean = false
         set(value) {
             field = value

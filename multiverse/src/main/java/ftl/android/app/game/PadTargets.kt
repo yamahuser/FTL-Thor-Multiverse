@@ -26,6 +26,8 @@ class PadFrame(val owner: Any, val boxes: List<PadBox>, val flight: Boolean = fa
 object PadTargets {
     @Volatile var frame = PadFrame(Unit, emptyList())
     @Volatile var nativeFocus = true
+    /** The last input was the controller (true) or a touch (false): hints name buttons or gestures to match. */
+    @Volatile var lastWasPad = false
     /** An R1 sub-selection is open on the systems bar: A cancels it instead of right-clicking. */
     @Volatile var subMenu = false
     /** The player crew's usable abilities (Hyperspace), left to right; empty when none or a window is open. */

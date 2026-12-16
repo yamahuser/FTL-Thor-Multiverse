@@ -1029,7 +1029,8 @@ class JumpWindow(val game: InGameState, private val showSectorMap: () -> Unit, v
             val dx = positions[i].x-from.x
             val dy = positions[i].y-from.y
             kotlin.math.abs(dx*vy-dy*vx)*3 + kotlin.math.abs(dx)+kotlin.math.abs(dy)
-        } ?: Math.floorMod(current + if (vx+vy>0 || current<0) 1 else -1,positions.size)
+        } ?: if (current >= 0) return true   // nothing that way: stay (Down used to wrap to a beacon above)
+            else positions.indices.minByOrNull { i -> kotlin.math.abs(positions[i].x-from.x)+kotlin.math.abs(positions[i].y-from.y) }!!
         padExit = next == reachable.size
         padBeacon = reachable.getOrNull(next)
         return true
@@ -1039,10 +1040,10 @@ class JumpWindow(val game: InGameState, private val showSectorMap: () -> Unit, v
         if (isWaiting || outOfFuel) { super.drawControllerFocus(g); return }
         g.colour = Colour(255,222,66)
         if (padExit && nextSectorButton in buttons)
-            g.drawRect(nextSectorButton.pos.x,nextSectorButton.pos.y,nextSectorButton.size.x,nextSectorButton.size.y)
+            for (i in 0..2) g.drawRect(nextSectorButton.pos.x-i,nextSectorButton.pos.y-i,nextSectorButton.size.x+2*i,nextSectorButton.size.y+2*i)
         else padBeacon?.let {
             val pos = mapBase + it.pos
-            g.drawRect(pos.x-13,pos.y-13,26,26)
+            for (i in 0..2) g.drawRect(pos.x-13-i,pos.y-13-i,26+2*i,26+2*i)   // as thick as the windows' focus
         }
         g.colour = Colour.white
     }

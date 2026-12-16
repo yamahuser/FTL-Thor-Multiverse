@@ -37,16 +37,24 @@ public final class BrowserEngine {
         container.input.removeAllListeners();
         container.input.reset();
         BrowserFiles.enableAE = ae;
+        long t0 = System.nanoTime();
         BrowserFiles.hydrate(run, profile);
         BrowserFiles.hydrateSettings(settings);
+        long t1 = System.nanoTime();
         mv.xyz.znix.xftl.hs.HS.init();
+        long t2 = System.nanoTime();
         graphics = new Graphics();
         graphics.markCurrentImageTransformSource();
         ShaderProgramme.getSHADER_SCREEN_SIZE().set(1280, 720);
         game = new MainGame(new MainGame.CommandLineArgs());
+        long t3 = System.nanoTime();
         game.init(container);
+        long t4 = System.nanoTime();
         // Hyperspace starts its Lua state at start-up (Global.cpp:138), scripts or not (the console's LUA on plain Hyperspace)
         if (mv.xyz.znix.xftl.hs.HS.active || !mv.xyz.znix.xftl.hs.HS.scripts.isEmpty()) mv.xyz.znix.xftl.hs.lua.HsLua.startForSession(game, graphics);
+        long t5 = System.nanoTime();
+        android.util.Log.i("FTL-MV-Load", "Engine start: saves " + (t1-t0)/1000000 + " ms, Hyperspace " + (t2-t1)/1000000
+            + " ms, game " + (t3-t2)/1000000 + " ms, init " + (t4-t3)/1000000 + " ms, Lua " + (t5-t4)/1000000 + " ms");
     }
 
     /** Hyperspace's start-up error boxes of this start (HS.errorBoxes): the app shows each before the first frame. */
@@ -155,7 +163,19 @@ public final class BrowserEngine {
             pressedDeckPage=-1;
             if (action == 4) mouse(-10000,-10000,0,0);
             mouse(action == 4 ? -10000 : x,action == 4 ? -10000 : y,2,0);
+            // A finger leaves nothing hovered: the tapped weapon's or system's tooltip stayed over the ship until the
+            // cursor moved (Claude, 2026-12-16). Not at once: buttons act on what is hovered in the update after the
+            // release. The stick cursor keeps its own position.
+            tapEnded = action == 3;
         }
+    }
+    private static boolean tapEnded;
+
+    /** After the frame's updates: a finger lifted during them takes the in-game hover with it. */
+    public static void endTap() {
+        if (!tapEnded) return;
+        tapEnded = false;
+        if (game != null && game.getCurrentState() instanceof mv.xyz.znix.xftl.game.InGameState) mouse(-10000,-10000,0,0);
     }
     public static android.graphics.Rect deckWindow() {
         return game.getCurrentState() instanceof mv.xyz.znix.xftl.game.InGameState state ? state.getShipUI().deckWindow() : null;

@@ -55,7 +55,45 @@ public final class BrowserHsScan {
      * ({@code element@attribute} HS reads on a vanilla element that vanilla data never has), {@code other} (neither
      * vanilla nor HS: ignored by HS as well), {@code top} (a top-level element of data/hyperspace.xml).
      */
+    /**
+     * Where the scan's result is kept between starts (the app's cache directory; null: no cache). The result depends only
+     * on the mod archives' contents and the tag lists, and the scan reads every XML file, about 4.5 s on the Thor.
+     */
+    public static volatile java.io.File cacheDir;
+    private static final int CACHE_FORMAT = 1;
+
     public static String scan(String hsOnly, String vanilla, String hsAttrs, String vanillaPairs) {
+        ftl.android.ModSession session = ftl.android.ModSession.current;
+        java.io.File dir = cacheDir;
+        if (dir == null || session == null) return scanFiles(hsOnly, vanilla, hsAttrs, vanillaPairs);
+        StringBuilder key = new StringBuilder("format " + CACHE_FORMAT + "\n");
+        for (ftl.android.ModSession.Mod m : session.mods) key.append(m.sha256).append(' ').append(m.size).append('\n');
+        key.append(hsOnly).append('\0').append(vanilla).append('\0').append(hsAttrs).append('\0').append(vanillaPairs);
+        String digest;
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(key.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (int i = 0; i < 12; i++) hex.append(String.format("%02x", d[i]));
+            digest = hex.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return scanFiles(hsOnly, vanilla, hsAttrs, vanillaPairs);
+        }
+        java.io.File file = new java.io.File(dir, "hs-scan-" + digest + ".txt");
+        try {
+            if (file.isFile()) return new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        } catch (java.io.IOException ignored) {}
+        String text = scanFiles(hsOnly, vanilla, hsAttrs, vanillaPairs);
+        try {
+            java.io.File[] old = dir.listFiles((d, n) -> n.startsWith("hs-scan-"));
+            if (old != null) for (java.io.File o : old) o.delete();
+            java.io.File tmp = new java.io.File(dir, file.getName() + ".tmp");
+            java.nio.file.Files.write(tmp.toPath(), text.getBytes(StandardCharsets.UTF_8));
+            if (!tmp.renameTo(file)) tmp.delete();
+        } catch (java.io.IOException ignored) {}
+        return text;
+    }
+
+    private static String scanFiles(String hsOnly, String vanilla, String hsAttrs, String vanillaPairs) {
         Set<String> h = lines(hsOnly), v = lines(vanilla), a = lines(hsAttrs), pairs = lines(vanillaPairs);
         List<String> names = new ArrayList<>(GameFiles.current().names());
         Collections.sort(names);

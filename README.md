@@ -9,10 +9,12 @@ with the Thor's controller, touch, or both.
 </p>
 
 - **Multiverse 5.5.1 with Hyperspace**, plus any add-ons in any order: the author's tested list of 39 mods, or your own.
-- **Both screens used:** your ship and status above; the enemy, Jump, systems and weapons below, big enough to tap.
-- **Full controller support** on the Thor, including the hangar, ship list, stores, menus and aiming.
+- **Both screens used:** your ship, systems and weapons above; the enemy ship (or big Jump, Ship and Store buttons
+  between fights) below, big enough to tap.
+- **Full controller support** on the Thor, including the hangar, ship list, stores, upgrades, events, the beacon map,
+  menus and aiming: the D-pad moves around every window.
 - **Saves you can't lose:** every save keeps dated copies you can restore from the title screen.
-- **Mods cached once:** the first start with a set of mods prepares it; after that it loads in about 13 seconds.
+- **Mods cached once:** the first start with a set of mods prepares it; after that it starts in about 7 seconds on the Thor.
 - **Clock and battery** on the lower screen, since the game hides the status bar.
 
 > **You need your own copy of FTL** (Steam, GOG or Humble). This project contains no FTL game files: the app reads

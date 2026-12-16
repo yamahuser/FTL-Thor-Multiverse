@@ -4567,7 +4567,8 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
                 PadAction.ACCEPT -> Input.KEY_ENTER
                 else -> return true
             }
-            if (!window.onTextInput(key, 0.toChar())) window.controllerButton(key)
+            val arrowsToPad = window is StoreWindow && window.controllerOwnsArrows && (key == Input.KEY_LEFT || key == Input.KEY_RIGHT)
+            if (arrowsToPad || !window.onTextInput(key, 0.toChar())) window.controllerButton(key)
             return true
         }
         if (powerPopup == null) action.hotkey?.let(game::controllerHotkey)

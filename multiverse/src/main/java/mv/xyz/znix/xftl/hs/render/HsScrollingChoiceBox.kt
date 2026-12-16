@@ -55,7 +55,26 @@ object HsScrollingChoiceBox {
         clamp()
     }
 
-    private fun dx() = (if (centered) 0 else -150) + touchDx()
+    /**
+     * The buttons and the bar stand 17 px in from the frame's right edge: 936 is the desktop frame's right edge when
+     * centred (150 px left beside an enemy, the same rule). The Thor's lower screen draws a narrower frame (Claude,
+     * 2026-12-16): the fixed x put them outside it, where the lower screen's picture cut them off.
+     */
+    private var frameRight = 936
+    private fun dx() = if (TouchMode.enabled) (if (centered) 0 else -150) + touchDx() else frameRight - 936
+
+    /** The part of the content in view: from [visibleTop] to [visibleBottom], in the content's own y. */
+    @JvmStatic fun visibleTop(): Float = scroll + 150f + touchDy()
+    @JvmStatic fun visibleBottom(): Float = scroll + 520f + touchDy() + touchExtra
+
+    /** Scroll by [by] px (positive: down), as far as the content goes; false when it could not move. */
+    @JvmStatic
+    fun scrollBy(by: Float): Boolean {
+        val before = scroll
+        scroll += by
+        clamp()
+        return scroll != before
+    }
 
     private class Bar(val x: Int, val y: Int, val w: Int, val h: Int)
 
@@ -75,6 +94,7 @@ object HsScrollingChoiceBox {
     fun render(game: InGameState, g: Graphics, centered: Boolean, frameX: Int, frameY: Int, frameW: Int, frameH: Int,
                content: () -> Float) {
         this.centered = centered
+        frameRight = frameX + frameW
         touchExtra = if (TouchMode.enabled) frameH - 377 else 0
         clamp()
         if (lastChoiceY > 0f && maxScroll() <= 0f && scroll == 0f) {

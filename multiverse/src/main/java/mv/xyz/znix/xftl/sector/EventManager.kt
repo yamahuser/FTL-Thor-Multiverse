@@ -164,13 +164,13 @@ class EventManager(
         val hyperspaceRoot = if (hs != null) df.getOrNull("data/hyperspace.xml")?.let { df.parseXML(it).rootElement } else null
         val files = if (hs != null) HsEventFiles.beforeVanilla(hs, hyperspaceRoot, df) + eventFileNames else eventFileNames
 
-        for (event in files) {
-            loadEvents(df.parseXML(df[event]), true)
-        }
+        // Each pass reads its own fresh copy of every file, as before; only the parsing moves to worker threads
+        // (Claude, 2026-12-16: 2 of the 4 s that Multiverse's events took at start-up were parsing).
+        ParallelXml.inOrder(df, files) { _, doc -> loadEvents(doc, true) }
         hs?.processPendingLoadLists()
-        for (event in files) {
+        ParallelXml.inOrder(df, files) { event, doc ->
             hsCurrentFile = event
-            loadEvents(df.parseXML(df[event]), false)
+            loadEvents(doc, false)
         }
         if (hs != null) {
             HsEventFiles.afterEvents(hs, hyperspaceRoot, bp)

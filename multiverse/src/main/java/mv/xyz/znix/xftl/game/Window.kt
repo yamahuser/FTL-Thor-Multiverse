@@ -161,6 +161,10 @@ abstract class Window {
         }
     }
     open fun controllerTab(direction: Int) {}
+    /** The choice the controller starts on (null: the first in reading order). */
+    protected open val controllerStart: Button? get() = null
+    /** The D-pad pointed past the last choice that way ([key] an arrow): true if the window did something with it. */
+    protected open fun controllerEdge(key: Int): Boolean = false
     private var controllerClick = false
     open fun controllerButton(key: Int): Boolean {
         val choices = controllerChoices.filter { !it.disabled && it.size.x > 0 && it.size.y > 0 }
@@ -173,7 +177,30 @@ abstract class Window {
             Input.KEY_ENTER -> 0
             else -> return false
         }
-        val target = choices[if (index < 0) 0 else Math.floorMod(index+delta,choices.size)]
+        // The D-pad moves the way it points (Claude, 2026-12-15): to the nearest choice in that direction, so a grid
+        // like the store's goes down into the items instead of along a list sorted by rows. Nothing that way: the list.
+        if (index < 0 && key != Input.KEY_ENTER) {
+            // The first press shows where the controller is, on the window's natural start.
+            val start = controllerStart?.takeIf { it in choices } ?: choices[0]
+            focusPos = start.basePos.x to start.basePos.y
+            return true
+        }
+        val toward = if (index < 0 || key == Input.KEY_ENTER) null else {
+            val from = choices[index]
+            val dx = when (key) { Input.KEY_RIGHT -> 1; Input.KEY_LEFT -> -1; else -> 0 }
+            val dy = when (key) { Input.KEY_DOWN -> 1; Input.KEY_UP -> -1; else -> 0 }
+            fun cx(b: Button) = b.pos.x + b.size.x * b.renderScale / 2f
+            fun cy(b: Button) = b.pos.y + b.size.y * b.renderScale / 2f
+            fun ahead(b: Button) = (cx(b) - cx(from)) * dx + (cy(b) - cy(from)) * dy
+            fun cross(b: Button) = Math.abs((cx(b) - cx(from)) * dy - (cy(b) - cy(from)) * dx)
+            val forward = choices.filter { it !== from && ahead(it) > 4f }
+            // Within 45 degrees of the press first; past the window's edge, the window may act (the store turns its
+            // page); then anything that way.
+            forward.filter { cross(it) <= ahead(it) }.minByOrNull { ahead(it) + 3f * cross(it) }
+                ?: if (controllerEdge(key)) return true
+                else forward.minByOrNull { ahead(it) + 3f * cross(it) }
+        }
+        val target = toward ?: choices[if (index < 0) 0 else Math.floorMod(index+delta,choices.size)]
         focusPos = target.basePos.x to target.basePos.y
         if (key == Input.KEY_ENTER) {
             val cx = position.x + size.x/2f
@@ -194,7 +221,9 @@ abstract class Window {
         val point = focusPos ?: return
         val target = controllerChoices.firstOrNull { !it.disabled && it.basePos.x == point.first && it.basePos.y == point.second } ?: return
         g.colour = mv.xyz.znix.xftl.rendering.Colour(255,222,66)
-        g.drawRect(target.pos.x,target.pos.y,(target.size.x*target.renderScale).toInt(),(target.size.y*target.renderScale).toInt())
+        val w = (target.size.x*target.renderScale).toInt()
+        val h = (target.size.y*target.renderScale).toInt()
+        for (i in 0..2) g.drawRect(target.pos.x-i,target.pos.y-i,w+2*i,h+2*i)   // thick enough to find at a glance
         g.colour = mv.xyz.znix.xftl.rendering.Colour.white
     }
 

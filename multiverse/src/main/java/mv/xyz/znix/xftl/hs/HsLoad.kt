@@ -21,13 +21,13 @@ object HsLoad {
     fun parseXml(name: String, text: String): Document {
         if (!HS.modded) return BrowserXml.parse(text)
         if (BrowserHsScan.needsRoot(text)) {
-            wrapped++
+            synchronized(this) { wrapped++ } // event files are parsed on several threads (ParallelXml)
             return try { BrowserXml.parseData(wrap(text)) } catch (e: Throwable) { lenient(text, e) }
         }
         return try {
             BrowserXml.parseData(text)
         } catch (e: Throwable) {
-            wrappedLate++
+            synchronized(this) { wrappedLate++ }
             try { BrowserXml.parseData(wrap(text)) } catch (e2: Throwable) { lenient(text, e2) }
         }
     }

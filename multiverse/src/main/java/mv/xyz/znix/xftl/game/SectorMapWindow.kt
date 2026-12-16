@@ -394,7 +394,7 @@ class SectorMapWindow(private val game: InGameState, private val selectedCallbac
         if (!ftl.android.app.game.PadTargets.nativeFocus) return
         val box = nextSectorNameBoxes.getOrNull(padSector) ?: return
         g.colour = Colour(255,222,66)
-        g.drawRect(box.x,box.y,box.width,box.height)
+        for (i in 0..2) g.drawRect(box.x-i,box.y-i,box.width+2*i,box.height+2*i)
         g.colour = Colour.white
     }
 

@@ -49,11 +49,15 @@ class GameRenderer(
         val playerPaused: Boolean,
         /** Between fights (page 1), read on the game thread: the FTL drive is ready / this beacon has a store. */
         val ftlReady: Boolean = false,
-        val store: Boolean = false
+        val store: Boolean = false,
+        /** A ship is here but not hostile (a store's trader, a neutral event ship): the travel buttons stay. */
+        val peaceful: Boolean = false
     )
     internal val deckFrames = ftl.android.app.game.DeckFrames<DeckLayout>()
     private fun deckLayout(): DeckLayout {
         val state = BrowserEngine.getGame()?.currentState as? mv.xyz.znix.xftl.game.InGameState
+        val peaceful = page == 2 && state?.isEnemyHostile == false
+        val travel = page == 1 || peaceful
         return DeckLayout(
             jumpProgress,
             armed,
@@ -66,8 +70,9 @@ class GameRenderer(
             state?.enemyShipUI?.deckReadouts,
             if (page == 2) state?.shipUI?.deckTargeting() else null,
             state?.isPlayerPaused == true,
-            page == 1 && state?.shipUI?.ship?.let { it.isFtlReady && it.canChargeFTL } == true,
-            page == 1 && state?.currentBeacon?.hasStore == true
+            travel && state?.shipUI?.ship?.let { it.isFtlReady && it.canChargeFTL } == true,
+            travel && state?.currentBeacon?.hasStore == true,
+            peaceful
         )
     }
     @Volatile var jumpProgress=-1f
@@ -212,12 +217,15 @@ class GameRenderer(
             frame?.let { useFrame(it) }
             // Suspended (taken over) or shut down: the last frame stays on screen and the engine is not touched again.
             if (!suspended && BrowserEngine.running()) {
+                val updateStart = System.nanoTime()
                 while (true) {
                     val e = events.poll() ?: break
                     e.run()
                     BrowserEngine.step(0f)
                 }
                 BrowserEngine.step(dt)
+                BrowserEngine.endTap()
+                if (mv.xyz.znix.xftl.hs.HS.luaActive) mv.xyz.znix.xftl.hs.lua.LuaJs.flushReleases()
                 if (TouchMode.keyboardWanted != keyboardShown || TouchMode.keyboardFocusY != keyboardFocus) {
                     keyboardShown = TouchMode.keyboardWanted
                     keyboardFocus = TouchMode.keyboardFocusY
@@ -237,7 +245,9 @@ class GameRenderer(
                 pendingTip=null
                 split=false
                 mv.xyz.znix.xftl.rendering.Graphics.deckSampling=false
+                val drawStart = System.nanoTime()
                 BrowserEngine.renderFrame(dt)
+                LuaProfileLog.spike(drawStart - updateStart, System.nanoTime() - drawStart)
                 LuaProfileLog.frame()
                 jumpProgress=(BrowserEngine.getGame().currentState as? mv.xyz.znix.xftl.game.InGameState)?.deckJumpProgress ?: -1f
                 // The driver's way of running out: images would go missing from the screen without a word.

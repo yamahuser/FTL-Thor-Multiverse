@@ -1640,15 +1640,19 @@ public class InGameState extends MainGame.GameState implements TouchRouter.LiftT
             if (!dual) hostileShipUI.render(container, g, hoveredRoom, enemyInteriorVisible, enemyIsHostile);
         }
 
-        if (dual && enemy == null) {
-            shipUI.renderUpperStatus(container, g);
+        // Between fights the whole HUD (systems, weapons, the FTL button) stays on the upper screen, as in a fight: the
+        // lower screen no longer shows enlarged copies of its panels (332786b), so drawing only the status there left
+        // the power bars and weapons on neither screen (Claude, 2026-12-16).
+        boolean flightDeck = dual && enemy == null;
+        if (flightDeck) {
+            shipUI.render(container, g);
             if (!shipUI.isWindowOpen()) drawPauseBanner(container, true);
             Graphics.setTint(shipUI.getStatusTint());
             currentBeacon.getEnvironment(this).overlayStack(container, g);
             Graphics.setTint(shipUI.getSceneTint());
             deck.separate(g);
         }
-        if (touchHud == null) shipUI.render(container, g);
+        if (touchHud == null && !flightDeck) shipUI.render(container, g);
         if (touchHud != null) {
             if (luaPlayer >= 0 && touchHud.getPlayerOnTop()) renderPlayerShip(g);
             shipUI.render(container, g);

@@ -247,6 +247,7 @@ object LuaEvents {
     @JvmStatic
     fun runEnded() {
         LuaViews.endRun()
+        if (mv.xyz.znix.xftl.hs.HS.luaActive) LuaJs.flushReleases()
         Handles.endRun()
         mv.xyz.znix.xftl.hs.render.HsSwitchShip.endRun()
         mv.xyz.znix.xftl.hs.systems.HsSystemBox.endRun()

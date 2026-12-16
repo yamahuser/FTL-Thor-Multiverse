@@ -108,6 +108,12 @@ class ShipWindow(val game: InGameState, val ship: Ship, initialTab: Tab, private
         hsSetTab(Math.floorMod(hsCurrentIndex + direction, if (hsTabbed) hsTabCount else Tab.values().size))
     }
 
+    /** The controller's first press lands on the first upgrade (or crew / item), not on a tab. */
+    override val controllerStart: Button?
+        get() = buttons.firstOrNull { it is UpgradeButton } ?: buttons.firstOrNull {
+            it !is TabButton && it !is HsTabButton && it !is PageArrow && it !is PageCrewArrow && it !== closeButton
+        }
+
     private var tab: Tab = initialTab
 
     /** The equipment tab's over-capacity boxes, left of the window (see ShipEquipmentPanel.deckExtents). */

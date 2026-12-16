@@ -62,8 +62,10 @@ class ShipPadPointer(
         c.translate(v.left.toFloat(),v.top.toFloat())
         val cursor = settings()
         paint.style=Paint.Style.STROKE
+        // as thick as the game's own focus boxes on a 1080 px screen: the 2 px line was hard to find (Claude, 2026-12-16)
+        val k = (bounds(v).height() / 1080f).coerceAtLeast(.5f)
         for (outer in listOf(true,false)) {
-            paint.strokeWidth=if(outer) 5f else 2f
+            paint.strokeWidth=if(outer) 9f*k else 4f*k
             paint.color=if(outer) Color.BLACK else cursor.tint.rgb
             outline?.let { c.drawRect(it.x,it.y,it.x+it.w,it.y+it.h,paint) }
             if (pressed && crewDrag) {

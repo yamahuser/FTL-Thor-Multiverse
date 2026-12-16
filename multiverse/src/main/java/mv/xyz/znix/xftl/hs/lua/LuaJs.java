@@ -127,8 +127,14 @@ public final class LuaJs {
     public static native void setPure(int method);
     public static native void dropTable(int tableId);
     public static native int gcKiB();
+    /** The collector's phase: lgc.h's GCSpropagate 0, GCSatomic 1, GCSswpallgc 2 ... GCScallfin 6, GCSpause 7. */
+    public static native int gcState();
+    /** Lua's setpause and setstepmul; 0 keeps the current value. */
+    public static native void gcTune(int pause, int stepmul);
     /** A full Lua collection (finalizes unreferenced userdata, which releases their handles). */
     public static native void fullGc();
+    /** Hands the handles Lua let go of to [Handles] (once a frame, and before the handles are reset). */
+    public static native void flushReleases();
     /** Collector work as if [kb] KiB were allocated in Lua. */
     @FastNative public static native void gcStep(int kb);
 
@@ -207,6 +213,8 @@ public final class LuaJs {
     static byte[] hostError() { return utf8(error); }
 
     static void hostRelease(int h) { Handles.release(h); }
+    /** The handles whose last userdata Lua finalized since the last call (hslua_jni.c batches them). */
+    static void hostReleaseAll(int[] hs, int n) { for (int i = 0; i < n; i++) Handles.release(hs[i]); }
 
     static int hostTableid(int h) { return Handles.tableId(h); }
 

@@ -70,6 +70,7 @@ class MultiverseActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        ftl.browser.BrowserHsScan.cacheDir = cacheDir
         window.decorView.systemUiVisibility=5894
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         frame=FrameLayout(this)
@@ -566,6 +567,7 @@ class MultiverseActivity : Activity() {
         }
         view=game
         frame.addView(game,0,FrameLayout.LayoutParams(-1,-1))
+        game.requestFocus()
         if (second != null) {
             fun resize() { if (frame.width > 0 && game.layoutParams.width != frame.width*3)
                 game.layoutParams = FrameLayout.LayoutParams(frame.width*3,-1,android.view.Gravity.LEFT) }
@@ -595,7 +597,7 @@ class MultiverseActivity : Activity() {
             }
         }
     }
-    internal fun controllerTouchInput() = pointer.touchInput()
+    internal fun controllerTouchInput() { ftl.android.app.game.PadTargets.lastWasPad = false; pointer.touchInput() }
     private fun displayBoxes(lower: Boolean):List<ftl.android.app.game.PadBox> {
         if (lower) return deck?.padBoxes().orEmpty()
         val frame=ftl.android.app.game.PadTargets.frame
@@ -672,14 +674,23 @@ class MultiverseActivity : Activity() {
             }
         }
     }
-    internal fun controllerKey(event: android.view.KeyEvent) = ready && (pointer.key(event) || pad.key(event))
-    internal fun controllerMotion(event: android.view.MotionEvent) = ready && (pad.motion(event) or pointer.motion(event))
+    internal fun controllerKey(event: android.view.KeyEvent) = (ready && (pointer.key(event) || pad.key(event)))
+        .also { if (it) ftl.android.app.game.PadTargets.lastWasPad = true }
+    internal fun controllerMotion(event: android.view.MotionEvent) = (ready && (pad.motion(event) or pointer.motion(event)))
+        .also { if (it) ftl.android.app.game.PadTargets.lastWasPad = true }
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
         if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) controllerTouchInput()
         return super.dispatchTouchEvent(event)
     }
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
         ftl.android.app.game.FaceButtons.swap(event).let { controllerKey(it) || super.dispatchKeyEvent(it) }
+
+    // The game view holds the focus from the start (Claude, 2026-12-16): with nothing focused, Android spends the first
+    // D-pad press after a touch on leaving touch mode and focusing a view, and the game only saw that press's release.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && view?.hasFocus() == false) view?.requestFocus()
+    }
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean =
         controllerMotion(event) || super.dispatchGenericMotionEvent(event)
 

@@ -93,8 +93,8 @@ class DialogueWindow private constructor(val game: InGameState, val playerShip: 
     // The touch layout's rows are taller, and the frame grows to hold many of them.
     override val size: IPoint
         get() = ConstPoint(
-            602,
-            if (!TouchMode.enabled) 377
+            602 - narrowBy,
+            if (!boxedRows) 377
             else max(377, 49 * (if (syntheticEvents.isNotEmpty() || !::options.isInitialized) 1 else options.size) + 88)
         )
 
@@ -507,6 +507,17 @@ class DialogueWindow private constructor(val game: InGameState, val playerShip: 
         val rows=padChoices()
         if (rows.isEmpty()) return true
         val current=rows.indexOf(padChoice()).coerceAtLeast(0)
+        // Long text scrolls first (Claude, 2026-12-16): Down shows more of the text until the chosen row is in view,
+        // and Up goes back over it from the first row, a part of the box at a time, so nothing is skipped unread.
+        if (key != Input.KEY_ENTER && mv.xyz.znix.xftl.hs.HS.active) {
+            val box = mv.xyz.znix.xftl.hs.render.HsScrollingChoiceBox
+            val row = optionBoundingBoxes.getOrNull(rows[current])
+            val step = 180f
+            if (key == Input.KEY_DOWN && row != null && row.y + row.height > box.visibleBottom()) {
+                box.scrollBy(minOf(step, row.y + row.height - box.visibleBottom() + 4f)); return true
+            }
+            if (key == Input.KEY_UP && (current == 0 || row != null && row.y < box.visibleTop()) && box.scrollBy(-step)) return true
+        }
         padIndex=rows[(current + when(key) { Input.KEY_UP -> -1; Input.KEY_DOWN -> 1; else -> 0 }).coerceIn(rows.indices)]
         if (key == Input.KEY_ENTER) { if (choiceInputReady) chooseInput("controller",padIndex) }
         else optionBoundingBoxes.getOrNull(padIndex)?.let { mv.xyz.znix.xftl.hs.render.HsScrollingChoiceBox.reveal(it.y,it.y+it.height) }
@@ -531,7 +542,7 @@ class DialogueWindow private constructor(val game: InGameState, val playerShip: 
         val outcome = (syntheticEvents.firstOrNull()?.resources ?: currentEvent?.resources)?.let { hsChoiceScrap(it, currentEvent?.created) }
         val outcomeWidth = outcome?.takeIf { it.hasAnything }?.let { layoutOutcome(g, it, 0, 0, null).width } ?: 0
         if (outcomeWidth > size.x) {
-            game.windowRenderer.render(position.x - 3 - (outcomeWidth - 577) / 2, position.y, outcomeWidth + 25, size.y)
+            game.windowRenderer.render(position.x - 3 - (outcomeWidth - (size.x - 25)) / 2, position.y, outcomeWidth + 25, size.y)
         } else {
             game.windowRenderer.render(position.x, position.y, size.x, size.y)
         }
@@ -554,6 +565,18 @@ class DialogueWindow private constructor(val game: InGameState, val playerShip: 
             mv.xyz.znix.xftl.hs.render.HsEventTooltip.render(game, g, reward, boxCentred)
         }
     }
+
+    /**
+     * Each choice in its own tall box (the touch layout's rows). Also on the Thor's lower screen (Claude, 2026-12-15),
+     * where the box is drawn on a small screen: the rows are bigger to read and to tap. Input stays the desktop path.
+     */
+    private val boxedRows: Boolean get() = TouchMode.enabled || ftl.android.app.game.GameRenderer.active?.dual == true
+
+    /**
+     * On the Thor the box is drawn alone on the lower screen, scaled to fit its width: a box 140 px narrower (text
+     * wrapped 140 px sooner) is drawn about 25% larger there, and uses more of the screen's height.
+     */
+    private val narrowBy: Int get() = if (!TouchMode.enabled && ftl.android.app.game.GameRenderer.active?.dual == true) 140 else 0
 
     private val boxCentred: Boolean get() = if (TouchMode.enabled) game.enemy == null else position.x > 250
 
@@ -581,7 +604,7 @@ class DialogueWindow private constructor(val game: InGameState, val playerShip: 
 
         val rebuildBBs = optionBoundingBoxes.isEmpty()
 
-        if (TouchMode.enabled) return drawTouchRows(g, textY - TOUCH_CHOICES_UP, rebuildBBs)
+        if (boxedRows) return drawTouchRows(g, textY - TOUCH_CHOICES_UP, rebuildBBs)
 
         // You can think of each option having a top and bottom Y. For text
         // events there's a spacing between the top of the space and the baseline
@@ -729,9 +752,9 @@ class DialogueWindow private constructor(val game: InGameState, val playerShip: 
         val rewardSize = rewards?.let { findResourceBoxSize(it) }
         val fullWidth = f.getWidth(text)
         val wrap = when {
-            rewardSize == null -> TOUCH_ROW_WRAP
-            fullWidth + rewardSize.x <= TOUCH_ROW_WRAP -> fullWidth + 10
-            else -> TOUCH_ROW_WRAP - 20 - rewardSize.x
+            rewardSize == null -> TOUCH_ROW_WRAP - narrowBy
+            fullWidth + rewardSize.x <= TOUCH_ROW_WRAP - narrowBy -> fullWidth + 10
+            else -> TOUCH_ROW_WRAP - narrowBy - 20 - rewardSize.x
         }
         val lines = f.wrapString(text, wrap)
         val textWidth = lines.maxOf { f.getWidth(it) }
@@ -815,7 +838,7 @@ class DialogueWindow private constructor(val game: InGameState, val playerShip: 
             // the event text (with font 12; 5px below the choices' start).
             val boxMiddleY = textY + belowText + 35
 
-            drawOutcomeBox(g, resourcesGained, position.x + 295, boxMiddleY)
+            drawOutcomeBox(g, resourcesGained, position.x + 295 - narrowBy / 2, boxMiddleY)
 
             // The spacing between the event text and the options is constant, regardless
             // of the size of the rewards.
@@ -841,7 +864,7 @@ class DialogueWindow private constructor(val game: InGameState, val playerShip: 
         }
 
         val text = "1. " + game.translator["continue"]
-        if (TouchMode.enabled) drawTouchRow(g, text, colour, true, null, textY - TOUCH_CHOICES_UP, rebuildBBs)
+        if (boxedRows) drawTouchRow(g, text, colour, true, null, textY - TOUCH_CHOICES_UP, rebuildBBs)
         else drawText(textY, text, colour, rebuildBBs)
     }
 
@@ -1264,7 +1287,7 @@ class DialogueWindow private constructor(val game: InGameState, val playerShip: 
     ): Int {
         // The x coordinate where line wrapping is triggered: ChoiceBox::OnRender
         // (0x004fc0f0) wraps its text 565px from where it starts.
-        val textFarX = if (maxX != -1) maxX.f else textX + 565f
+        val textFarX = if (maxX != -1) maxX.f else textX + 565f - narrowBy
         val maxWidth = textFarX - textX
 
         var textY = y

@@ -50,6 +50,8 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
     private var page=0
     private var hull: Rect?=null
     private var combatReadouts: HostileShipUI.DeckReadouts? = null
+    /** The other ship is not hostile: drawn narrower, with the travel buttons beside it. */
+    private var peaceful = false
     private val ink=Paint().apply { isFilterBitmap=false }
     /** [clamp] (game pixels): a tap anywhere in [box] lands inside it, so a small button can own a big cell. */
     private data class Region(val box: RectF,val inverse: Matrix,val enemy: Boolean,val clamp: RectF?=null) {
@@ -92,6 +94,8 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
         }
         // the ability row: B presses it like a tap (see abilityTouch)
         for ((id, r) in abilityRects) result.add(ftl.android.app.game.PadBox(id, r.left, r.top, r.width(), r.height(), "ability"))
+        if (!frame.modal) for (b in padDeckButtons)
+            result.add(ftl.android.app.game.PadBox("deck-${b.text}", b.left.toFloat(), b.top.toFloat(), b.width.toFloat(), b.height.toFloat(), "button"))
         return result
     }
 
@@ -263,7 +267,9 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
                 }
                 val art = if (enemy) Rect(0, 0, 720, 720) else src
                 c.save()
-                if (enemy) c.clipRect(dest)
+                // The enemy is not clipped to its cell (Claude, 2026-12-15): the ship fills the cell and its shield
+                // bubble reaches past it, which a clip cut off flat at the top and bottom. The layer is transparent
+                // around the ship, and the readouts, abilities and buttons are drawn over it afterwards.
                 c.concat(matrix)
                 if (page == 3) inspector?.let { c.clipOutRect(it) }
                 c.drawBitmap(bitmap, pixels(art), RectF(art), if (page in 1..2) consoleInk else ink)
@@ -279,7 +285,7 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
                 1 -> drawAbilities(c, RectF(width*.025f,height*.802f,width*.975f,height*.868f), abilities)
                 2 -> {
                     val readouts = combatReadouts
-                    hull?.let { draw(it,.015f,.16f,.985f,if (abilities.isEmpty()) .87f else .795f,enemy=true) }
+                    hull?.let { draw(it,.015f,.16f,if (peaceful) .775f else .985f,if (abilities.isEmpty()) .87f else .795f,enemy=true) }
                     drawAbilities(c, RectF(width*.025f,height*.802f,width*.975f,height*.868f), abilities)
                     readouts?.let {
                         draw(it.vitals,.27f,.004f,if (targeting == null) .79f else .675f,.156f,active=false,alignX=0f)
@@ -353,6 +359,7 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
                 return true
             }
             if (abilityTouch(e)) return true
+            if (deckButtonTouch(e)) return true
             val action = when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> 1
                 MotionEvent.ACTION_MOVE -> 2
@@ -438,6 +445,9 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
         panel.invalidate()
     }
 
+    /** What each deck button does, without the touch bookkeeping a finger needs (the D-pad presses them too). */
+    private val deckActions = HashMap<View, () -> Unit>()
+
     private fun deckButton(label: String, action: (InGameState, Int) -> Unit) = Button(context).apply {
         visibility = View.GONE
         text = label
@@ -450,8 +460,7 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
             setStroke((2 * resources.displayMetrics.density).toInt(), 0xff9cb8bc.toInt())
             cornerRadius = 6 * resources.displayMetrics.density
         }
-        setOnClickListener {
-            owner.controllerTouchInput()
+        val run = {
             game.queueEvent {
                 val state = BrowserEngine.getGame()?.currentState as? InGameState
                 val currentPage = BrowserEngine.deckPage()
@@ -460,14 +469,43 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
                 }
             }
         }
+        deckActions[this] = run
+        setOnClickListener {
+            owner.controllerTouchInput()
+            run()
+        }
+    }
+
+    /** Between fights the D-pad reaches Jump, Ship and Store too (Claude, 2026-12-16); before, the map needed the
+     *  cursor on the upper screen's small FTL button. */
+    private val padDeckButtons get() = listOf(jumpButton, shipButton, storeButton).filter { it.visibility == View.VISIBLE && it.width > 0 }
+    private var deckPress: View? = null
+
+    /** The pad pointer's press on a deck button (a finger reaches the button itself). */
+    private fun deckButtonTouch(e: MotionEvent): Boolean {
+        if (!e.isFromSource(InputDevice.SOURCE_GAMEPAD)) return false
+        fun hit() = padDeckButtons.firstOrNull { e.x >= it.left && e.x < it.right && e.y >= it.top && e.y < it.bottom }
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { deckPress = hit(); deckPress?.isPressed = true; return deckPress != null }
+            MotionEvent.ACTION_UP -> {
+                val b = deckPress ?: return false
+                deckPress = null
+                b.isPressed = false
+                if (hit() === b) deckActions[b]?.invoke()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> { val had = deckPress; deckPress = null; had?.isPressed = false; return had != null }
+        }
+        return deckPress != null
     }
     private val pauseButton = deckButton("Pause") { state, _ -> state.toggleQuickPause() }
     private val menuButton = deckButton("Menu") { state, page ->
         if (page in 1..2 && !state.shipUI.thorAiming()) state.shipUI.showPauseWindow()
     }
-    private val jumpButton = deckButton("Jump") { state, page -> if (page == 1) state.shipUI.openJumpMap() }.apply { textSize = 30f }
-    private val shipButton = deckButton("Ship") { state, page -> if (page == 1) state.shipUI.openUpgrades() }
-    private val storeButton = deckButton("Store") { state, page -> if (page == 1) state.shipUI.openStore() }
+    // with a ship here that is not hostile too (page 2): a store's trader, a neutral event ship
+    private val jumpButton = deckButton("Jump") { state, page -> if (page == 1 || !state.isEnemyHostile) state.shipUI.openJumpMap() }.apply { textSize = 30f }
+    private val shipButton = deckButton("Ship") { state, page -> if (page == 1 || !state.isEnemyHostile) state.shipUI.openUpgrades() }
+    private val storeButton = deckButton("Store") { state, page -> if (page == 1 || !state.isEnemyHostile) state.shipUI.openStore() }
     private val travelButtons get() = listOf(jumpButton, shipButton, storeButton)
     private val cancelButton = deckButton("Cancel aim") { state, page ->
         if (page == 2) state.shipUI.cancelDeckTargeting()
@@ -625,7 +663,7 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
     private val statusLine = TextView(context).apply {
         visibility = View.GONE
         gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        textSize = 14f
+        textSize = 13f
         maxLines = 1
         isFocusable = false
         setTextColor(0xffb8c7c3.toInt())
@@ -668,7 +706,9 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
             if (visible) statusTick.run() else handler.removeCallbacks(statusTick)
         }
         menuButton.visibility = if (visible && !aiming) View.VISIBLE else View.GONE
-        val travel = visible && !combat
+        // Between fights, and beside a ship that is not hostile (Claude, 2026-12-16): before, a store's trader turned the
+        // screen into the fight layout and Jump, Ship and Store were only the upper screen's small buttons.
+        val travel = visible && (!combat || layout.peaceful)
         val store = travel && layout.store
         jumpButton.visibility = if (travel) View.VISIBLE else View.GONE
         shipButton.visibility = jumpButton.visibility
@@ -684,7 +724,8 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
             pauseButton.textSize = 26f
         }
         placeDeckControl(pauseButton, .015f, .025f, .113f, .13f)
-        placeDeckControl(statusLine, .142f, .03f, .24f, .05f)
+        // under the pause button: beside it, the enemy's hull and shields can start (they are left-aligned at x .27)
+        placeDeckControl(statusLine, .015f, .157f, .3f, .04f)
         placeDeckControl(menuButton, .772f, .879f, .203f, .106f)
         if (travel) {
             val ready = layout.ftlReady
@@ -694,18 +735,30 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
                 jumpButton.textSize = if (ready) 30f else 22f
                 jumpButton.alpha = if (ready) 1f else .55f
             }
-            placeDeckControl(jumpButton, .28f, .33f, .44f, .17f)
-            if (store) {
-                placeDeckControl(shipButton, .28f, .53f, .212f, .11f)
-                placeDeckControl(storeButton, .508f, .53f, .212f, .11f)
-            } else placeDeckControl(shipButton, .38f, .53f, .24f, .11f)
+            if (combat) {
+                // a column right of the other ship, which is drawn narrower (see the page-2 drawing)
+                placeDeckControl(jumpButton, .79f, .29f, .195f, .14f)
+                placeDeckControl(shipButton, .79f, .45f, .195f, .1f)
+                placeDeckControl(storeButton, .79f, .57f, .195f, .1f)
+            } else {
+                placeDeckControl(jumpButton, .28f, .33f, .44f, .17f)
+                if (store) {
+                    placeDeckControl(shipButton, .28f, .53f, .212f, .11f)
+                    placeDeckControl(storeButton, .508f, .53f, .212f, .11f)
+                } else placeDeckControl(shipButton, .38f, .53f, .24f, .11f)
+            }
         }
         if (combat) {
             placeDeckControl(cancelButton, .772f, .879f, .203f, .106f)
             placeDeckControl(targetingHint, .685f, .062f, .294f, .09f)
             val mode = layout.targeting
-            val hint = if (mode == null) "Aiming" else mode.label + "\n" +
-                if (mode.beam) "Drag beam, then release" else "Slide, then release"
+            val pad = PadTargets.lastWasPad
+            val hint = if (mode == null) "Aiming" else mode.label + "\n" + when {
+                pad && mode.beam -> "Hold A, move, let go · B cancels"
+                pad -> "D-pad picks a room · A fires"
+                mode.beam -> "Drag beam, then release"
+                else -> "Slide, then release"
+            }
             if (targetingHint.text != hint) targetingHint.text = hint
         }
     }
@@ -736,16 +789,44 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
         owner.controllerMotion(event) || super.dispatchGenericMotionEvent(event)
 
     override fun onCreate(state:Bundle?){super.onCreate(state);setCancelable(false)
-        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        // Focusable (Claude, 2026-12-16): a tap here makes this the focused display, and a window there that took no
+        // keys lost the controller's next press (the first D-pad press after tapping Ship or Store did nothing). Keys
+        // that reach this window go to the game like the upper screen's (dispatchKeyEvent).
         window?.decorView?.systemUiVisibility=5894
         window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
         window?.navigationBarColor = android.graphics.Color.BLACK
         if (android.os.Build.VERSION.SDK_INT >= 29) window?.isNavigationBarContrastEnforced = false
         panel.setDefaultFocusHighlightEnabled(false)
+        // holds the focus here, so the first D-pad press after a touch is not spent on focusing a view (see the activity)
+        panel.isFocusableInTouchMode = true
         setContentView(deckRoot)
+        panel.requestFocus()
     }
-    override fun onStart(){super.onStart();live=true;handler.post(tick)}
-    override fun onStop(){live=false;handler.removeCallbacks(tick);handler.removeCallbacks(statusTick);statusLine.visibility=View.GONE;clearGesture();super.onStop()}
+    /**
+     * Testing aid (Claude, 2026-12-15): `adb shell setprop log.tag.FTL-MV-Shot DEBUG` writes this screen to
+     * files/lower-shot.png (once; set it back to INFO for the next). The emulator's second display is virtual, which
+     * screencap cannot capture.
+     */
+    private var lastShot = false
+    private val shotTick = object : Runnable { override fun run() {
+        if (!live) return
+        val v = android.util.Log.isLoggable("FTL-MV-Shot", android.util.Log.DEBUG)
+        if (v != lastShot) {
+            lastShot = v
+            if (v) {
+            val root = window?.decorView
+            if (root != null && root.width > 0) try {
+                val bmp = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+                root.draw(android.graphics.Canvas(bmp))
+                java.io.File(context.filesDir, "lower-shot.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            } catch (e: Throwable) { android.util.Log.w("FTL-MV-Shot", e) }
+            }
+        }
+        handler.postDelayed(this, 300)
+    } }
+    override fun onStart(){super.onStart();live=true;handler.post(tick);handler.post(shotTick)}
+    override fun onStop(){live=false;handler.removeCallbacks(tick);handler.removeCallbacks(shotTick);handler.removeCallbacks(statusTick);statusLine.visibility=View.GONE;clearGesture();super.onStop()}
     private fun capture(){
         if(!live)return
         if(!game.holder.surface.isValid || game.width<2){handler.postDelayed(tick,80);return}
@@ -768,6 +849,7 @@ internal class TargetDeck(private val owner: MultiverseActivity,display: Display
                 console=layout.console
                 hull=layout.deckHull
                 combatReadouts=layout.combatReadouts
+                peaceful=layout.peaceful
                 updateDeckButtons(layout)
                 panel.invalidate()
             }

@@ -8,7 +8,8 @@ touch only, the controller only, or both at once. The full reference, with every
 
 | Upper screen | Lower screen |
 |---|---|
-| Your ship, the hull, scrap, fuel, missiles, drones, oxygen and crew list, events and stores | In a fight: the enemy ship, big enough to target with a finger. Between fights: the same starfield with big **Jump**, **Ship**, **Store** (at a store) and **Menu** buttons, pause and crew abilities |
+| Your ship and the whole game HUD (hull, scrap, fuel, missiles, drones, oxygen, crew, systems, weapons and the FTL button), in a fight and between fights | In a fight: the enemy ship, big enough to target with a finger. Between fights: the same starfield with big **Jump**, **Ship**, **Store** (at a store) and **Menu** buttons, pause and crew abilities. Beside a ship that is not hostile (a store's trader, a neutral event ship): that ship, with **Jump**, **Ship** and **Store** in a column next to it |
+| Events: the text and choices in a big box. Long texts scroll (D-pad or the scroll bar) |  |
 | The game's menus (hangar, ship list, options, statistics) | On the title screen: the **Options** panel (mods, controller settings, saves) |
 |  | The time and battery level, next to the pause button (red below 15 %) |
 
@@ -19,7 +20,7 @@ A and B are the buttons as printed on the Thor.
 | Button | What it does |
 |---|---|
 | **Left stick** | Moves the cursor on the upper screen |
-| **D-pad** | Steps between targets on the lower screen (rooms, weapons, buttons); in menus, moves between the options |
+| **D-pad** | Steps between targets on the lower screen (rooms, crew abilities and the **Jump**, **Ship** and **Store** buttons); in menus and windows, moves to the nearest option in that direction |
 | **A** | Click: select crew, send them to a room, fire at the highlighted room, press a button. Hold and move to draw a selection box |
 | **B** | Right-click: place crew exactly, take power off, cancel aiming. In menus: back |
 | **Right stick ← →** | Highlight a system, then each weapon and drone |
@@ -48,7 +49,10 @@ Useful combinations:
 | Title, pause menu, options, statistics | D-pad to move, **A** to press, **B** to go back |
 | Hangar | **L1 / R1** previous / next ship, **L2 / R2** layout A / B / C, D-pad and **A** for the buttons |
 | Ship list | D-pad between ships, slot tabs and page arrows; **L1 / R1** turn the page; **A** picks the ship; **B** closes |
-| Store | **L1 / R1** Buy / Sell, D-pad to an item, **A** to buy or sell |
+| Event box | D-pad ↑ ↓ between the choices (a long text scrolls first, so you read it all), **A** picks |
+| Beacon map | D-pad from beacon to beacon, **A** jumps, **B** closes |
+| Store | Opens on the first item. D-pad to an item (← → at the edge turns the page), **A** to buy or sell, **L1 / R1** Buy / Sell |
+| Ship (upgrades, crew, cargo) | Opens on the first upgrade. D-pad around the grid, **A** buys a level, **Undo** and **Accept** at the bottom, **B** closes |
 
 ## Touch
 
