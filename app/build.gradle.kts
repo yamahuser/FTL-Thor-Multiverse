@@ -11,8 +11,8 @@ android {
         applicationId = "com.pocketwormhole.thordeck13"
         minSdk = 26
         targetSdk = 34
-        versionCode = 36
-        versionName = "0.2.7-thor.25"
+        versionCode = 37
+        versionName = "0.2.7-thor.26"
     }
 
     // Release signing is opt-in via Gradle properties (kept out of the repo):
