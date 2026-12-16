@@ -200,6 +200,9 @@ abstract class Window {
                 ?: if (controllerEdge(key)) return true
                 else forward.minByOrNull { ahead(it) + 3f * cross(it) }
         }
+        // Nothing that way: the focus stays (Claude, 2026-12-16). It used to wrap through the reading order, so Up from
+        // the ship window's tabs landed on ACCEPT at the bottom, and the next A closed the window.
+        if (toward == null && key != Input.KEY_ENTER && index >= 0) return true
         val target = toward ?: choices[if (index < 0) 0 else Math.floorMod(index+delta,choices.size)]
         focusPos = target.basePos.x to target.basePos.y
         if (key == Input.KEY_ENTER) {
@@ -218,6 +221,13 @@ abstract class Window {
     }
     open fun drawControllerFocus(g: Graphics) {
         if (!ftl.android.app.game.PadTargets.nativeFocus) return
+        // Opened with the controller (Claude, 2026-12-16): the focus shows on the window's start at once, instead of
+        // after a first press that only revealed it. After a touch the window still opens without the yellow box.
+        if (focusPos == null && ftl.android.app.game.PadTargets.lastWasPad) {
+            val choices = controllerChoices.filter { !it.disabled && it.size.x > 0 && it.size.y > 0 }
+                .sortedWith(compareBy({ it.basePos.y }, { it.basePos.x }))
+            (controllerStart?.takeIf { it in choices } ?: choices.firstOrNull())?.let { focusPos = it.basePos.x to it.basePos.y }
+        }
         val point = focusPos ?: return
         val target = controllerChoices.firstOrNull { !it.disabled && it.basePos.x == point.first && it.basePos.y == point.second } ?: return
         g.colour = mv.xyz.znix.xftl.rendering.Colour(255,222,66)
