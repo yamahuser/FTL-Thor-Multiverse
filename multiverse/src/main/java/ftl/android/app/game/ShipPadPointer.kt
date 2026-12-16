@@ -37,7 +37,7 @@ class ShipPadPointer(
     private var leftKey = KeyEvent.KEYCODE_UNKNOWN
     private var rightPressed = false
     private var outline: PadBox? = null
-    private data class Position(val x: Float, val y: Float, val focus: String?, val byPad: Boolean)
+    private data class Position(val x: Float, val y: Float, val focus: String?, val byPad: Boolean, val moved: Boolean = false)
     private val positions = arrayOfNulls<Position>(2)
     private var positionOwner: Any? = null
     private var aim = PadAim.NONE
@@ -99,13 +99,15 @@ class ShipPadPointer(
         marker?.invalidate()
     }
     private fun detach() {
-        if (view != null) positions[if (lower) 1 else 0] = Position(x, y, focus, byPad)
+        if (view != null) positions[if (lower) 1 else 0] = Position(x, y, focus, byPad, stickMoved)
         touchInput()
         hoverX=-1f; hoverY=-1f
         marker?.let { overlay?.removeView(it) }
         marker=null
-        view=null; overlay=null; focus=null; outline=null; vx=0f; vy=0f; byPad=false; nextRoomStep=0L
+        view=null; overlay=null; focus=null; outline=null; vx=0f; vy=0f; byPad=false; nextRoomStep=0L; stickMoved=false
     }
+    /** The left stick moved the pointer since it was placed: A then clicks where it is. */
+    private var stickMoved = false
     private fun claim(deck: Boolean): Boolean {
         val v=surface(deck) ?: return false
         if (!v.isAttachedToWindow || v.width == 0 || v.height == 0) return false
@@ -123,6 +125,7 @@ class ShipPadPointer(
             y=(previous?.y ?: r.exactCenterY()).coerceIn(r.top.toFloat(), max(r.top,r.bottom-1).toFloat())
             focus=previous?.focus
             byPad=previous?.byPad == true
+            stickMoved=previous?.moved == true
             outline=targets(deck).firstOrNull { it.id==focus }
             // Draw over the SurfaceView and the lower deck as a regular, non-interactive window child.
             overlay=parent
@@ -221,7 +224,7 @@ class ShipPadPointer(
         if(!pressed && !claim(aim != PadAim.NONE || lowerFree && deckUp || PadTargets.frame.modal && surface(true)!=null)) return false
         if(pressed && view==null) return false
         val snapToRoom = lower && aim == PadAim.ROOM
-        byPad=snapToRoom; vx=ax; vy=ay
+        byPad=snapToRoom; vx=ax; vy=ay; stickMoved=true
         if (snapToRoom && !pressed && nextRoomStep == 0L) stepRoom(SystemClock.uptimeMillis())
         return true
     }
@@ -317,6 +320,15 @@ class ShipPadPointer(
         // the title screen and the hangar have no right-click: B backs out
         if (right && !rightPressed && !PadTargets.frame.flight && !PadTargets.frame.modal) return false
         if (e.action == KeyEvent.ACTION_DOWN) syncAim()
+        // Between fights, A with nothing focused (the pointer unmoved, no D-pad focus) presses the deck's Jump
+        // (Claude, 2026-12-16): after an event's last Continue it used to click the middle of the player's ship.
+        if (left && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && !pressed && aim == PadAim.NONE &&
+            PadTargets.frame.flight && !PadTargets.frame.modal && !stickMoved && outline == null && !byPad &&
+            (view == null || !lower)) {
+            targets(true).firstOrNull { it.id.startsWith("deck-") }?.let { jump ->
+                if (claim(true)) { byPad = true; select(jump) }
+            }
+        }
         if (view == null) {
             if (e.action != KeyEvent.ACTION_DOWN || !PadTargets.frame.flight || PadTargets.frame.modal ||
                 !claim(aim != PadAim.NONE || lowerFree && surface(true)?.isAttachedToWindow == true)) return false
