@@ -47,7 +47,11 @@ class ConfirmationWindow(
     private val noX = yesX + yesWidth + 14
     private val buttonY = bodyHeight + 28
     private var hovered = -1
-    private var padChoice = 0
+    // The controller starts on NO (Claude, 2026-12-16): these boxes guard losing the run, and starting on YES let one
+    // press too many end it.
+    private var padChoice = 1
+    private val padFocusShown: Boolean
+        get() = ftl.android.app.game.PadTargets.nativeFocus && ftl.android.app.game.GameRenderer.active?.dual == true
     private var resolved = false
 
     /** A window left on screen under the prompt, frozen and tinted 0.5 (MenuScreen). */
@@ -94,7 +98,9 @@ class ConfirmationWindow(
             Constants.TEXT_BUTTON_NORMAL)
         for ((index, x, width, label) in listOf(
             ButtonLabel(0, yesX, yesWidth, yesLabel), ButtonLabel(1, noX, noWidth, noLabel))) {
-            g.colour = if (hovered == index) mv.xyz.znix.xftl.hs.render.HsColors.tbSelected() else mv.xyz.znix.xftl.hs.render.HsColors.tbActive()
+            // with the controller's focus shown, the focused button is lit, not the one the cursor happens to be over
+            val lit = if (padFocusShown) index == padChoice else hovered == index
+            g.colour = if (lit) mv.xyz.znix.xftl.hs.render.HsColors.tbSelected() else mv.xyz.znix.xftl.hs.render.HsColors.tbActive()
             Buttons.drawChamfer(g, position.x + x, position.y + buttonY, width, 24, 4)
             if (index == padChoice) {
                 g.colour=Colour(255,222,66)
@@ -146,8 +152,9 @@ class ConfirmationWindow(
     override fun onTextInput(key: Int, c: Char): Boolean {
         when (key) {
             Input.KEY_ESCAPE -> escapePressed()
-            Input.KEY_UP -> padChoice=0
-            Input.KEY_DOWN -> padChoice=1
+            // YES and NO stand side by side: left / right, as well as up / down as before
+            Input.KEY_UP, Input.KEY_LEFT -> padChoice=0
+            Input.KEY_DOWN, Input.KEY_RIGHT -> padChoice=1
             Input.KEY_ENTER -> resolve(padChoice==0)
         }
         return true // A modal confirmation must consume all gameplay shortcuts.

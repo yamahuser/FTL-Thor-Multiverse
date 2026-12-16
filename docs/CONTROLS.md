@@ -47,6 +47,7 @@ Useful combinations:
 | Screen | Controls |
 |---|---|
 | Title, pause menu, options, statistics | D-pad to move, **A** to press, **B** to go back |
+| "Are you sure?" boxes (Restart, Hangar, Main Menu) | Open on **NO**; D-pad ← → (or ↑ ↓) between YES and NO, **A** answers, **B** is no |
 | Hangar | **L1 / R1** previous / next ship, **L2 / R2** layout A / B / C, D-pad and **A** for the buttons |
 | Ship list | D-pad between ships, slot tabs and page arrows; **L1 / R1** turn the page; **A** picks the ship; **B** closes |
 | Event box | D-pad ↑ ↓ between the choices (a long text scrolls first, so you read it all), **A** picks |

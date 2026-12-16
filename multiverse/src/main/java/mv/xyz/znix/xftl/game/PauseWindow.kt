@@ -113,15 +113,23 @@ class PauseWindow(val game: InGameState, val close: () -> Unit) : Window() {
         if (transfer != null)
             entries += Triple("IMPORT SAVE", 328, ::importSaveClicked)
 
-        for ((label, y, cb) in entries)
-            buttons += MenuButton(label, ConstPoint(17, y), cb)
+        for ((index, entry) in entries.withIndex())
+            buttons += MenuButton(entry.first, ConstPoint(17, entry.second), entry.third, index)
     }
 
+    /**
+     * The controller's yellow focus is shown (Thor): the focused button is lit, not the one under the cursor, which the
+     * other screen's cursor can happen to be over (Claude, 2026-12-16: RESTART looked chosen while CONTINUE had the focus).
+     */
+    private val padFocusShown: Boolean
+        get() = ftl.android.app.game.PadTargets.nativeFocus && ftl.android.app.game.GameRenderer.active?.dual == true
+
     /** A MenuScreen TextButton: font 62, corner inset 4, as wide as the art less 34. */
-    private inner class MenuButton(val label: String, pos: ConstPoint, val cb: () -> Unit) :
+    private inner class MenuButton(val label: String, pos: ConstPoint, val cb: () -> Unit, val index: Int) :
         Button(game, pos, ConstPoint(menuWidth - 0x22, 24)) {
         override fun draw(g: Graphics) {
-            g.colour = if (hovered) mv.xyz.znix.xftl.hs.render.HsColors.tbSelected() else mv.xyz.znix.xftl.hs.render.HsColors.tbActive()
+            val lit = if (padFocusShown) index == focusIndex else hovered
+            g.colour = if (lit) mv.xyz.znix.xftl.hs.render.HsColors.tbSelected() else mv.xyz.znix.xftl.hs.render.HsColors.tbActive()
             Buttons.drawChamfer(g, pos.x, pos.y, size.x, size.y, 4)
             buttonFont.printButtonLabel(pos.x, pos.y, size.x, size.y, label, mv.xyz.znix.xftl.hs.render.HsColors.tbText())
         }
@@ -149,7 +157,7 @@ class PauseWindow(val game: InGameState, val close: () -> Unit) : Window() {
         for (button in buttons)
             button.draw(g)
 
-        if (ftl.android.app.game.PadTargets.nativeFocus && ftl.android.app.game.GameRenderer.active?.dual == true) {
+        if (padFocusShown) {
             g.colour = Colour(255, 222, 66)
             g.drawRect(x+15, y+entries[focusIndex].second-2, menuWidth-30, 28)
             g.colour = Colour.white
